@@ -389,6 +389,60 @@ type TransactionFilter struct {
 	PerPage   int
 }
 
+// --- AI assistant ---
+
+// AssistantMessage is one plain-text turn of the assistant chat. The client
+// keeps the conversation and sends it back on every request.
+type AssistantMessage struct {
+	Role    string `json:"role"` // "user" | "assistant"
+	Content string `json:"content"`
+}
+
+type AssistantChatReq struct {
+	Messages []AssistantMessage `json:"messages"`
+	// Today is the user's local date (YYYY-MM-DD), so "yesterday" resolves in
+	// their timezone rather than the server's.
+	Today string `json:"today,omitempty"`
+}
+
+// AssistantDraft is a transaction the assistant proposes. It is never saved by
+// the assistant: the client shows it and, on confirmation, posts it to
+// POST /api/transactions for LedgerID. The *Name fields are for display only.
+type AssistantDraft struct {
+	LedgerID          int      `json:"ledger_id"`
+	LedgerName        string   `json:"ledger_name"`
+	Title             string   `json:"title"`
+	Amount            float64  `json:"amount"`
+	Nature            TxNature `json:"nature"`
+	SourceAccountID   int      `json:"source_account_id"`
+	SourceAccountName string   `json:"source_account_name"`
+	TargetAccountID   *int     `json:"target_account_id,omitempty"`
+	TargetAccountName *string  `json:"target_account_name,omitempty"`
+	CategoryID        *int     `json:"category_id,omitempty"`
+	CategoryName      *string  `json:"category_name,omitempty"`
+	SubCategoryID     *int     `json:"sub_category_id,omitempty"`
+	SubCategoryName   *string  `json:"sub_category_name,omitempty"`
+	PaymentMethodID   *int     `json:"payment_method_id,omitempty"`
+	PaymentMethodName *string  `json:"payment_method_name,omitempty"`
+	Notes             string   `json:"notes,omitempty"`
+	PrincipalAmount   float64  `json:"principal_amount"`
+	InterestAmount    float64  `json:"interest_amount"`
+	TransactionDate   string   `json:"transaction_date"`
+}
+
+type AssistantChatRes struct {
+	Reply  string           `json:"reply"`
+	Drafts []AssistantDraft `json:"drafts"`
+}
+
+type AssistantStatusRes struct {
+	// Enabled is false when the server has no Anthropic API key or this user is
+	// not on the allow-list; Reason then says which.
+	Enabled bool   `json:"enabled"`
+	Reason  string `json:"reason,omitempty"`
+	Model   string `json:"model,omitempty"`
+}
+
 type TransactionSuggestion struct {
 	Title           string   `json:"title"`
 	Amount          *float64 `json:"amount,omitempty"`

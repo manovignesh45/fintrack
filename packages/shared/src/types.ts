@@ -142,6 +142,55 @@ export interface QuickNoteInput {
   client_id?: string;
 }
 
+// --- AI assistant ---
+
+/** One plain-text turn of the assistant chat, as sent to the server. */
+export interface AssistantMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/**
+ * A transaction the assistant proposes. The assistant never saves it: the app
+ * shows it and saves it only when the user confirms. `ledger_id` is the ledger
+ * it was drafted for, which may not be the active one. `*_name` fields are for
+ * display.
+ */
+export interface AssistantDraft {
+  ledger_id: number;
+  ledger_name: string;
+  title: string;
+  amount: number;
+  nature: TxNature;
+  source_account_id: number;
+  source_account_name: string;
+  target_account_id?: number;
+  target_account_name?: string;
+  category_id?: number;
+  category_name?: string;
+  sub_category_id?: number;
+  sub_category_name?: string;
+  payment_method_id?: number;
+  payment_method_name?: string;
+  notes?: string;
+  principal_amount: number;
+  interest_amount: number;
+  /** `YYYY-MM-DD` */
+  transaction_date: string;
+}
+
+export interface AssistantChatResponse {
+  reply: string;
+  drafts: AssistantDraft[];
+}
+
+export interface AssistantStatus {
+  /** False when the server has no API key or this user is not allowed; `reason` says which. */
+  enabled: boolean;
+  reason?: string;
+  model?: string;
+}
+
 export interface TransactionSuggestion {
   title: string;
   amount?: number;

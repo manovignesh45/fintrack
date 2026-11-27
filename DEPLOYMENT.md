@@ -31,6 +31,10 @@ This document provides step-by-step instructions for deploying the **FinTrack** 
 6.  Click **Advanced** to add **Environment Variables**:
     *   `DATABASE_URL`: Paste your PostgreSQL connection string.
     *   `PORT`: `8080` (This matches our Docker EXPOSE).
+    *   Optional, for the in-app AI assistant (it stays off without a key):
+        *   `ANTHROPIC_API_KEY`: a Claude API key from https://platform.claude.com/settings/keys. Every assistant message is billed to this key.
+        *   `ASSISTANT_ALLOWED_USERS`: comma-separated usernames allowed to use the assistant. Set this while registration is open, otherwise any user can spend your credits.
+        *   `ASSISTANT_MODEL` (default `claude-haiku-5-5`), `ASSISTANT_EFFORT` (default `medium`), `ASSISTANT_DAILY_LIMIT` (default `100` messages per user per day), `ASSISTANT_HISTORY_MESSAGES` (default `5` recent chat messages replayed for continuity). See `apps/backend/.env.example`.
 7.  Click **Create Web Service**.
 8.  **Wait** for the build to finish. Once done, copy your service URL (e.g., `https://fintrack-api.onrender.com`).
 

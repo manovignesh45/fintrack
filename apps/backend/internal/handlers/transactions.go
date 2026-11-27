@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -990,7 +991,9 @@ func validateTransactionReq(req *models.CreateTransactionReq) error {
 		if req.PrincipalAmount < 0 || req.InterestAmount < 0 {
 			return fmt.Errorf("principal and interest amounts cannot be negative")
 		}
-		if req.PrincipalAmount+req.InterestAmount != req.Amount {
+		// Compare whole paise, each part rounded as the database stores it:
+		// exact float equality rejects valid splits such as 10000.10 + 2345.57.
+		if math.Round(req.PrincipalAmount*100)+math.Round(req.InterestAmount*100) != math.Round(req.Amount*100) {
 			return fmt.Errorf("principal + interest must equal total amount")
 		}
 	}

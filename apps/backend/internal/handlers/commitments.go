@@ -57,6 +57,23 @@ func (h *CommitmentHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	resp, err := loadCommitmentsMonth(r.Context(), h.db, ledgerID, month)
+	if err != nil {
+		writeInternalError(w, err, "Failed to fetch commitments")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// loadCommitmentsMonth resolves every commitment of a ledger against a month.
+// Shared by the HTTP handler and the assistant's get_commitments tool.
+func loadCommitmentsMonth(ctx context.Context, db *pgxpool.Pool, ledgerID int, month time.Time) (models.CommitmentsMonthResponse, error) {
+	resp := models.CommitmentsMonthResponse{
+		Month: month.Format("2006-01"),
+		Items: make([]models.CommitmentStatus, 0),
+	}
+
 	query := `SELECT ` + commitmentCols + `,
 			p.id, p.ledger_id, p.commitment_id, p.period, p.transaction_id, p.amount, p.paid_on, p.created_at,
 			pm.name
@@ -66,34 +83,22 @@ func (h *CommitmentHandler) List(w http.ResponseWriter, r *http.Request) {
 		WHERE c.ledger_id = $1
 		ORDER BY c.sort_order, c.due_day, c.name`
 
-	rows, err := h.db.Query(r.Context(), query, ledgerID, month)
+	rows, err := db.Query(ctx, query, ledgerID, month)
 	if err != nil {
-		writeInternalError(w, err, "Failed to fetch commitments")
-		return
+		return resp, err
 	}
 	defer rows.Close()
-
-	resp := models.CommitmentsMonthResponse{
-		Month: month.Format("2006-01"),
-		Items: make([]models.CommitmentStatus, 0),
-	}
 
 	for rows.Next() {
 		item, err := scanCommitmentWithPayment(rows, month)
 		if err != nil {
-			writeInternalError(w, err, "Failed to scan commitment")
-			return
+			return resp, err
 		}
 
 		addToCommitmentTotals(&resp, item)
 		resp.Items = append(resp.Items, item)
 	}
-	if rows.Err() != nil {
-		writeInternalError(w, err, "Failed to fetch commitments")
-		return
-	}
-
-	writeJSON(w, http.StatusOK, resp)
+	return resp, rows.Err()
 }
 
 func (h *CommitmentHandler) Create(w http.ResponseWriter, r *http.Request) {
