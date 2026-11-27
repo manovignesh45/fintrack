@@ -52,6 +52,7 @@ func main() {
 	commitmentH := handlers.NewCommitmentHandler(pool)
 	tallyH := handlers.NewTallyHandler(pool)
 	quickNoteH := handlers.NewQuickNoteHandler(pool)
+	assistantH := handlers.NewAssistantHandler(pool)
 
 	// Setup router
 	r := chi.NewRouter()
@@ -95,6 +96,7 @@ func main() {
 			r.Get("/ledgers", accountH.GetLedgers)
 			r.Post("/ledgers", accountH.CreateLedger)
 			r.Post("/import/csv", accountH.ImportCSV)
+			r.Get("/assistant/status", assistantH.Status)
 
 			// Superadmin routes
 			r.Group(func(r chi.Router) {
@@ -189,6 +191,9 @@ func main() {
 				r.Get("/summary", tallyH.Summary)
 				r.Get("/summary/range", tallyH.SummaryRange)
 				r.Get("/summary/by-category", tallyH.CategoryBreakdown)
+
+				// AI assistant (reads the ledger, proposes transaction drafts)
+				r.Post("/assistant/chat", assistantH.Chat)
 			})
 		})
 	})

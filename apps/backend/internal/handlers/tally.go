@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"sort"
@@ -171,11 +172,27 @@ func (h *TallyHandler) SummaryRange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	result, err := loadSummaryRange(r.Context(), h.db, ledgerID, fromT, toT)
+	if err != nil {
+		writeInternalError(w, err, "Failed to fetch summary range")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, result)
+}
+
+// loadSummaryRange returns one summary per month in [fromT, toT] (both the
+// first day of a month, toT not before fromT), zero-filled for months with no
+// transactions. Shared by the HTTP handler and the assistant's
+// get_monthly_summary tool.
+func loadSummaryRange(ctx context.Context, db *pgxpool.Pool, ledgerID int, fromT, toT time.Time) ([]models.SummaryResponse, error) {
+	months := int(toT.Year()-fromT.Year())*12 + int(toT.Month()-fromT.Month()) + 1
+
 	dateFrom := fromT.Format("2006-01-02")
 	firstOfNextAfterTo := time.Date(toT.Year(), toT.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 	dateTo := firstOfNextAfterTo.AddDate(0, 0, -1).Format("2006-01-02")
 
-	rows, err := h.db.Query(r.Context(), `
+	rows, err := db.Query(ctx, `
 		SELECT
 			to_char(date_trunc('month', transaction_date), 'YYYY-MM') as month,
 			COALESCE(SUM(CASE WHEN nature = 'INCOME' THEN amount ELSE 0 END), 0) as total_income,
@@ -187,8 +204,7 @@ func (h *TallyHandler) SummaryRange(w http.ResponseWriter, r *http.Request) {
 		GROUP BY date_trunc('month', transaction_date)`,
 		ledgerID, dateFrom, dateTo)
 	if err != nil {
-		writeInternalError(w, err, "Failed to fetch summary range")
-		return
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -196,11 +212,13 @@ func (h *TallyHandler) SummaryRange(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var s models.SummaryResponse
 		if err := rows.Scan(&s.Month, &s.TotalIncome, &s.TotalExpense, &s.TotalEMI, &s.TotalLoan); err != nil {
-			writeInternalError(w, err, "Failed to fetch summary range")
-			return
+			return nil, err
 		}
 		s.NetFlow = s.TotalIncome + s.TotalLoan - s.TotalExpense - s.TotalEMI
 		byMonth[s.Month] = s
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
 	result := make([]models.SummaryResponse, 0, months)
@@ -213,8 +231,7 @@ func (h *TallyHandler) SummaryRange(w http.ResponseWriter, r *http.Request) {
 			result = append(result, models.SummaryResponse{Month: key})
 		}
 	}
-
-	writeJSON(w, http.StatusOK, result)
+	return result, nil
 }
 
 // CategoryBreakdown returns, for the given [from, to] month range and nature,

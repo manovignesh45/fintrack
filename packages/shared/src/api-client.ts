@@ -21,7 +21,12 @@ import type {
   Tag,
   QuickNote,
   QuickNoteInput,
+  AssistantMessage,
+  AssistantDraft,
+  AssistantChatResponse,
+  AssistantStatus,
 } from './types';
+import { assistantDraftToTransaction } from './assistant';
 
 export interface ApiClientConfig {
   baseUrl: string;
@@ -235,6 +240,23 @@ export function createApiClient(config: ApiClientConfig) {
       request<void>(`/quick-notes/${id}`, { method: 'DELETE' }),
   };
 
+  const assistantApi = {
+    status: () => request<AssistantStatus>('/assistant/status'),
+    /** `messages` is the whole conversation so far; `today` is the local date, `YYYY-MM-DD`. */
+    chat: (messages: AssistantMessage[], today: string) =>
+      request<AssistantChatResponse>('/assistant/chat', {
+        method: 'POST',
+        body: JSON.stringify({ messages, today }),
+      }),
+    /** Saves a confirmed draft into the ledger it was drafted for, even if another ledger is active. */
+    saveDraft: (draft: AssistantDraft) =>
+      request<Transaction>('/transactions', {
+        method: 'POST',
+        headers: { 'X-Ledger-Id': String(draft.ledger_id) },
+        body: JSON.stringify(assistantDraftToTransaction(draft)),
+      }),
+  };
+
   const templatesApi = {
     list: () => request<TransactionTemplate[]>('/templates'),
     get: (id: number) => request<TransactionTemplate>(`/templates/${id}`),
@@ -295,6 +317,7 @@ export function createApiClient(config: ApiClientConfig) {
     tagsApi,
     transactionsApi,
     quickNotesApi,
+    assistantApi,
     templatesApi,
     commitmentsApi,
     tallyApi,

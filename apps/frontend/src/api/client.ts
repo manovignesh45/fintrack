@@ -34,6 +34,7 @@ export const tagsApi = client.tagsApi;
 export const transactionsApi = client.transactionsApi;
 export const templatesApi = client.templatesApi;
 export const quickNotesApi = client.quickNotesApi;
+export const assistantApi = client.assistantApi;
 export const commitmentsApi = client.commitmentsApi;
 export const tallyApi = client.tallyApi;
 export const summaryApi = client.summaryApi;
