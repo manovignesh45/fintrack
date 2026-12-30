@@ -1,0 +1,12 @@
+.git
+**/node_modules
+**/dist
+**/dev-dist
+**/.turbo
+**/.env
+**/.env.*
+apps/mobile/android
+apps/mobile/ios
+apps/mobile/.expo
+graphify-out
+.pnpm-store
