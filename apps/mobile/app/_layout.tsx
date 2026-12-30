@@ -14,15 +14,50 @@ import { AuthProvider, useAuth } from '@/src/context/AuthContext';
 import { LedgerProvider, useLedgers } from '@/src/context/LedgerContext';
 import { AppLockProvider, useAppLock } from '@/src/context/AppLockContext';
 import { EditToggle } from '@/src/components/ui/EditToggle';
+import { Input } from '@/src/components/ui/Input';
+import { Button } from '@/src/components/ui/Button';
+import { useToast } from '@/src/context/ToastContext';
+
 function HeaderLeft() {
-  const { ledgers, activeLedger, switchLedger } = useLedgers();
+  const { ledgers, activeLedger, switchLedger, createLedger } = useLedgers();
   const { editMode } = useAuth();
+  const { showToast } = useToast();
   const [menuVisible, setMenuVisible] = React.useState(false);
+  const [creating, setCreating] = React.useState(false);
+  const [newLedgerName, setNewLedgerName] = React.useState('');
+  const [saving, setSaving] = React.useState(false);
+  const [createError, setCreateError] = React.useState<string | undefined>();
   const router = useRouter();
   const segments = useSegments();
   
   // Show back button if we are not on the root tabs screen
   const canGoBack = segments.length > 1 && segments[0] !== '(tabs)';
+
+  const closeMenu = () => {
+    if (saving) return;
+    setMenuVisible(false);
+    setCreating(false);
+    setNewLedgerName('');
+    setCreateError(undefined);
+  };
+
+  const handleCreateLedger = async () => {
+    const name = newLedgerName.trim();
+    if (!name || saving) return;
+    setSaving(true);
+    setCreateError(undefined);
+    try {
+      await createLedger(name);
+      setMenuVisible(false);
+      setCreating(false);
+      setNewLedgerName('');
+      showToast(`Ledger "${name}" created`);
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : 'Failed to create ledger');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <View className="flex-row items-center ml-4 relative">
@@ -40,45 +75,73 @@ function HeaderLeft() {
       )}
 
       {menuVisible && (
-        <Modal transparent animationType="fade" visible={menuVisible} onRequestClose={() => setMenuVisible(false)}>
+        <Modal transparent animationType="fade" visible={menuVisible} onRequestClose={closeMenu}>
           <TouchableOpacity 
             style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.2)' }} 
             activeOpacity={1} 
-            onPress={() => setMenuVisible(false)}
+            onPress={closeMenu}
           >
+            {/* The form replaces the list in this same top-anchored panel, so
+                the keyboard never covers it and no second Modal is needed. */}
             <View 
-              className="absolute top-14 left-24 w-48 bg-white dark:bg-gray-800 rounded-lg shadow-xl overflow-hidden border border-gray-200 dark:border-gray-700"
+              className={`absolute top-14 bg-white dark:bg-gray-800 rounded-lg shadow-xl overflow-hidden border border-gray-200 dark:border-gray-700 ${
+                creating ? 'left-4 right-4' : 'left-24 w-48'
+              }`}
               onStartShouldSetResponder={() => true}
             >
-              <View className="px-4 py-2 border-b border-gray-100 dark:border-gray-700">
-                <Text className="text-xs text-gray-500 dark:text-gray-400">Switch Ledger</Text>
-              </View>
-              <View className="py-1 bg-white dark:bg-gray-800">
-                {ledgers.map((l) => (
-                  <TouchableOpacity
-                    key={l.id}
-                    onPress={() => { switchLedger(l.id.toString()); setMenuVisible(false); }}
-                    className="flex-row justify-between items-center px-4 py-2.5"
-                  >
-                    <Text className="text-sm text-gray-700 dark:text-gray-300 capitalize">{l.name}</Text>
-                    {activeLedger?.id === l.id && <Ionicons name="checkmark" size={16} color="#2563eb" />}
-                  </TouchableOpacity>
-                ))}
-              </View>
-              {editMode && (
-                <View className="border-t border-gray-100 dark:border-gray-700 py-1">
-                  <TouchableOpacity
-                    onPress={() => {
-                      setMenuVisible(false);
-                      // Note: Create Ledger mobile implementation pending
-                      console.log('Create ledger triggered in mobile');
-                    }}
-                    className="flex-row items-center gap-2 px-4 py-2.5"
-                  >
-                    <Ionicons name="add" size={16} color="#2563eb" />
-                    <Text className="text-sm font-medium text-blue-600 dark:text-blue-400">Create Ledger</Text>
-                  </TouchableOpacity>
+              {creating ? (
+                <View className="p-4">
+                  <Text className="text-base font-semibold text-gray-900 dark:text-white mb-3">Create New Ledger</Text>
+                  <Input
+                    label="Ledger name"
+                    placeholder="e.g. Office, Vacation"
+                    value={newLedgerName}
+                    onChangeText={(text) => { setNewLedgerName(text); setCreateError(undefined); }}
+                    error={createError}
+                    autoFocus
+                    maxLength={100}
+                    editable={!saving}
+                    returnKeyType="done"
+                    onSubmitEditing={handleCreateLedger}
+                  />
+                  <View className="flex-row gap-2">
+                    <View className="flex-1">
+                      <Button title="Cancel" variant="secondary" onPress={closeMenu} disabled={saving} />
+                    </View>
+                    <View className="flex-1">
+                      <Button title="Create" onPress={handleCreateLedger} loading={saving} disabled={!newLedgerName.trim()} />
+                    </View>
+                  </View>
                 </View>
+              ) : (
+                <>
+                  <View className="px-4 py-2 border-b border-gray-100 dark:border-gray-700">
+                    <Text className="text-xs text-gray-500 dark:text-gray-400">Switch Ledger</Text>
+                  </View>
+                  <View className="py-1 bg-white dark:bg-gray-800">
+                    {ledgers.map((l) => (
+                      <TouchableOpacity
+                        key={l.id}
+                        onPress={() => { switchLedger(l.id.toString()); closeMenu(); }}
+                        className="flex-row justify-between items-center px-4 py-2.5"
+                      >
+                        <Text className="text-sm text-gray-700 dark:text-gray-300 capitalize">{l.name}</Text>
+                        {activeLedger?.id === l.id && <Ionicons name="checkmark" size={16} color="#2563eb" />}
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  {editMode && (
+                    <View className="border-t border-gray-100 dark:border-gray-700 py-1">
+                      <TouchableOpacity
+                        onPress={() => setCreating(true)}
+                        className="flex-row items-center gap-2 px-4 py-2.5"
+                      >
+                        <Ionicons name="add" size={16} color="#2563eb" />
+                        <Text className="text-sm font-medium text-blue-600 dark:text-blue-400">Create Ledger</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </>
               )}
             </View>
           </TouchableOpacity>

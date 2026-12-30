@@ -89,7 +89,9 @@ export const LedgerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const createLedger = async (name: string) => {
     const newLedger = await ledgersApi.create({ name });
-    await refreshLedgers();
+    // Add it locally instead of re-fetching: a failed refresh would otherwise
+    // leave the new ledger active but missing from the list.
+    setLedgers((prev) => [...prev, newLedger]);
     await switchLedger(newLedger.id.toString());
   };
 
