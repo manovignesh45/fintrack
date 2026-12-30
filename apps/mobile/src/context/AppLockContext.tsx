@@ -1,34 +1,39 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { AppState, type AppStateStatus } from 'react-native';
+import { AppState, Keyboard, type AppStateStatus } from 'react-native';
 import { useAuth } from './AuthContext';
 import {
-  isPinSet,
-  verifyPin,
-  isBiometricEnabled,
   authenticateBiometric,
+  isBiometricEnabled,
+  isPinSet,
+  onLockConfigChange,
+  resetPinAttempts,
+  verifyPin,
+  type PinResult,
 } from '../lib/appLock';
 
 /**
- * App-lock state. Sits in front of AuthGate: when a PIN is configured, an
- * already-authenticated session starts *locked* on cold start and re-locks after
- * the app has been backgrounded past LOCK_TIMEOUT_MS. The token itself stays in
- * SecureStore (see TokenCache) — this only gates the UI.
+ * App-lock state. When a PIN is configured, a restored session starts *locked* on
+ * cold start and re-locks after the app has been in the background longer than
+ * LOCK_TIMEOUT_MS. The token itself stays in SecureStore (see TokenCache) — this
+ * only gates the UI.
  */
 interface AppLockContextType {
   /** A PIN is configured, so the lock feature is active. */
   lockEnabled: boolean;
-  /** Session is currently locked and should show the lock screen. */
+  /** The signed-in session is locked; the lock screen must cover the app. */
   isLocked: boolean;
+  /** Hide the app's content (locked, or in the background). */
+  isCovered: boolean;
+  /** Prompt for biometrics without being asked. False after a manual "Lock". */
+  autoPrompt: boolean;
   /** Still resolving initial lock config on mount. */
   loading: boolean;
-  unlockWithPin: (pin: string) => Promise<boolean>;
-  unlockWithBiometric: () => Promise<boolean>;
+  unlockWithPin: (pin: string) => Promise<PinResult>;
+  unlockWithBiometric: () => Promise<{ success: boolean; lockedOut: boolean }>;
   /** Whether biometric unlock is switched on (only meaningful with a PIN). */
   biometricEnabled: boolean;
-  /** Force the lock immediately (unused by UI today; handy for testing). */
+  /** Lock immediately. */
   lockNow: () => void;
-  /** Re-read PIN/biometric config after the settings screen changes it. */
-  refreshLockConfig: () => Promise<void>;
 }
 
 const LOCK_TIMEOUT_MS = 60_000;
@@ -36,83 +41,113 @@ const LOCK_TIMEOUT_MS = 60_000;
 const AppLockContext = createContext<AppLockContextType | undefined>(undefined);
 
 export const AppLockProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, loading: authLoading } = useAuth();
   const [lockEnabled, setLockEnabled] = useState(false);
-  const [biometricEnabled, setBiometricEnabledState] = useState(false);
-  const [isLocked, setIsLocked] = useState(false);
+  const [biometricEnabled, setBiometricEnabled] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [autoPrompt, setAutoPrompt] = useState(true);
+  const [inBackground, setInBackground] = useState(false);
   const [loading, setLoading] = useState(true);
   const backgroundedAt = useRef<number | null>(null);
 
-  // Resolve lock config once on mount. If a PIN exists, start locked so a cold
-  // start always requires an unlock before the app is revealed.
+  // Load the config, then follow every change made through lib/appLock (PIN set,
+  // cleared by logout, biometrics toggled).
   useEffect(() => {
-    (async () => {
+    let active = true;
+    const read = async (initial: boolean) => {
+      let pinSet: boolean;
+      let bio = false;
       try {
-        const [pinSet, bio] = await Promise.all([isPinSet(), isBiometricEnabled()]);
-        setLockEnabled(pinSet);
-        setBiometricEnabledState(bio);
-        setIsLocked(pinSet);
-      } finally {
+        [pinSet, bio] = await Promise.all([isPinSet(), isBiometricEnabled()]);
+      } catch {
+        // Fail closed: if storage can't be read we can't rule out a PIN. The
+        // password login on the lock screen is always the way out.
+        pinSet = true;
+      }
+      if (!active) return;
+      setLockEnabled(pinSet);
+      setBiometricEnabled(bio);
+      if (initial) {
+        setLocked(pinSet);
         setLoading(false);
       }
-    })();
+    };
+    read(true);
+    const unsubscribe = onLockConfigChange(() => read(false));
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
-  const refreshLockConfig = useCallback(async () => {
-    const [pinSet, bio] = await Promise.all([isPinSet(), isBiometricEnabled()]);
-    setLockEnabled(pinSet);
-    setBiometricEnabledState(bio);
-    // If the PIN was just turned off, drop any lock. Enabling a PIN while already
-    // in the app leaves the current session unlocked (the next launch will lock).
-    if (!pinSet) setIsLocked(false);
-  }, []);
+  // No session means nothing to lock. Clearing the flag here also means a password
+  // login goes straight in, instead of asking for the PIN right afterwards.
+  useEffect(() => {
+    if (!loading && !authLoading && !isAuthenticated) setLocked(false);
+  }, [loading, authLoading, isAuthenticated]);
 
   const unlockWithPin = useCallback(async (pin: string) => {
-    const ok = await verifyPin(pin);
-    if (ok) setIsLocked(false);
-    return ok;
+    const result = await verifyPin(pin);
+    if (result.status === 'ok') setLocked(false);
+    return result;
   }, []);
 
   const unlockWithBiometric = useCallback(async () => {
-    const ok = await authenticateBiometric();
-    if (ok) setIsLocked(false);
-    return ok;
+    const result = await authenticateBiometric();
+    if (result.success) {
+      await resetPinAttempts().catch(() => {});
+      setLocked(false);
+    }
+    return result;
   }, []);
 
   const lockNow = useCallback(() => {
-    if (lockEnabled) setIsLocked(true);
+    if (!lockEnabled) return;
+    Keyboard.dismiss();
+    setAutoPrompt(false);
+    setLocked(true);
   }, [lockEnabled]);
 
-  // Background timeout: re-lock when returning to the foreground after being away
-  // longer than the timeout. A cold kill re-locks via the mount effect above, so
-  // keeping the timestamp in a ref (lost on kill) is sufficient.
+  // Re-lock when returning after being away longer than the timeout. A killed app
+  // re-locks through the config effect above, so an in-memory timestamp is enough.
   useEffect(() => {
     const onChange = (next: AppStateStatus) => {
-      if (next === 'background' || next === 'inactive') {
-        backgroundedAt.current = Date.now();
-      } else if (next === 'active') {
-        const since = backgroundedAt.current;
-        backgroundedAt.current = null;
-        if (lockEnabled && isAuthenticated && since !== null && Date.now() - since > LOCK_TIMEOUT_MS) {
-          setIsLocked(true);
+      if (next !== 'active') {
+        backgroundedAt.current ??= Date.now();
+        setInBackground(true);
+        return;
+      }
+      const since = backgroundedAt.current;
+      backgroundedAt.current = null;
+      if (lockEnabled && isAuthenticated && since !== null) {
+        const away = Date.now() - since;
+        // Negative = the clock was moved back while we were away; don't trust it.
+        if (away > LOCK_TIMEOUT_MS || away < 0) {
+          Keyboard.dismiss();
+          setAutoPrompt(true);
+          setLocked(true);
         }
       }
+      setInBackground(false);
     };
     const sub = AppState.addEventListener('change', onChange);
     return () => sub.remove();
   }, [lockEnabled, isAuthenticated]);
+
+  const isLocked = isAuthenticated && lockEnabled && locked;
 
   return (
     <AppLockContext.Provider
       value={{
         lockEnabled,
         isLocked,
+        isCovered: isLocked || (isAuthenticated && lockEnabled && inBackground),
+        autoPrompt,
         loading,
         unlockWithPin,
         unlockWithBiometric,
         biometricEnabled,
         lockNow,
-        refreshLockConfig,
       }}
     >
       {children}

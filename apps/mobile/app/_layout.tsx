@@ -13,6 +13,7 @@ import '../global.css';
 import { AuthProvider, useAuth } from '@/src/context/AuthContext';
 import { LedgerProvider, useLedgers } from '@/src/context/LedgerContext';
 import { AppLockProvider, useAppLock } from '@/src/context/AppLockContext';
+import { LockScreen } from '@/src/components/LockScreen';
 import { EditToggle } from '@/src/components/ui/EditToggle';
 import { Input } from '@/src/components/ui/Input';
 import { Button } from '@/src/components/ui/Button';
@@ -299,9 +300,9 @@ function HeaderRight() {
 }
 
 function AuthGate({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, loading: authLoading } = useAuth();
+  const { isAuthenticated, loading: authLoading, offerPinSetup } = useAuth();
   const { loading: ledgerLoading } = useLedgers();
-  const { lockEnabled, isLocked, loading: lockLoading } = useAppLock();
+  const { isLocked, isCovered, loading: lockLoading } = useAppLock();
   const segments = useSegments();
   const router = useRouter();
   const colors = useThemeColors();
@@ -318,20 +319,13 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     prevAuthRef.current = isAuthenticated;
 
     const inAuthGroup = segments[0] === 'login';
-    const inLock = segments[0] === 'lock';
-    const shouldLock = isAuthenticated && lockEnabled && isLocked;
 
     if (!isAuthenticated && !inAuthGroup) {
       setTimeout(() => router.replace('/login'), 0);
     } else if (isAuthenticated && inAuthGroup) {
-      // Just authenticated: honor a pending lock, otherwise enter the app.
-      setTimeout(() => router.replace(shouldLock ? '/lock' : '/'), 0);
-    } else if (shouldLock && !inLock) {
-      setTimeout(() => router.replace('/lock'), 0);
-    } else if (!shouldLock && inLock) {
-      setTimeout(() => router.replace('/'), 0);
+      setTimeout(() => router.replace(offerPinSetup ? '/security/pin?mode=onboarding' : '/'), 0);
     }
-  }, [isAuthenticated, authLoading, ledgerLoading, lockLoading, lockEnabled, isLocked, segments, rootNavigationState?.key]);
+  }, [isAuthenticated, authLoading, ledgerLoading, lockLoading, offerPinSetup, segments, rootNavigationState?.key]);
 
   return (
     <View style={{ flex: 1 }}>
@@ -341,6 +335,12 @@ function AuthGate({ children }: { children: React.ReactNode }) {
           <ActivityIndicator size="large" color="#2563eb" />
         </View>
       )}
+      {/* Opaque cover: hides content in the app switcher, and for the frame before
+          the lock screen's own window appears. */}
+      {isCovered && (
+        <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: colors.background }} />
+      )}
+      {isLocked && !authLoading && <LockScreen />}
     </View>
   );
 }
@@ -371,7 +371,6 @@ function RootContent() {
               options={{ headerShown: true }} 
             />
             <Stack.Screen name="login" options={{ headerShown: false }} />
-            <Stack.Screen name="lock" options={{ headerShown: false, gestureEnabled: false }} />
             <Stack.Screen name="security/pin" options={{ headerShown: false }} />
             {/* Form/sub screens render their own inline header, so the global
                 Stack header is hidden to avoid the double-header stack. */}

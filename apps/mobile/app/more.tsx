@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Switch, Alert } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, Switch } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
@@ -8,13 +8,7 @@ import { useTheme } from '@/src/context/ThemeContext';
 import { useAppLock } from '@/src/context/AppLockContext';
 import { useToast } from '@/src/context/ToastContext';
 import { ScreenHeader } from '@/src/components/ui/ScreenHeader';
-import {
-  clearPin,
-  getBiometricCapability,
-  setBiometricEnabled as persistBiometric,
-  authenticateBiometric,
-  type BiometricCapability,
-} from '@/src/lib/appLock';
+import { getBiometricCapability, setBiometricEnabled, type BiometricCapability } from '@/src/lib/appLock';
 
 const THEME_OPTIONS = [
   { value: 'light', label: 'Light', icon: 'sunny-outline' as const },
@@ -26,55 +20,37 @@ export default function MoreScreen() {
   const router = useRouter();
   const { user, logout } = useAuth();
   const { theme, setTheme } = useTheme();
-  const { lockEnabled, biometricEnabled, refreshLockConfig, lockNow } = useAppLock();
+  const { lockEnabled, biometricEnabled, lockNow } = useAppLock();
   const { showToast } = useToast();
   const [biometric, setBiometric] = useState<BiometricCapability | null>(null);
 
-  // Re-read lock config + biometric capability each time the screen is focused
-  // (e.g. after returning from the PIN setup flow).
+  // Re-read on focus: a fingerprint may have been added in the phone's settings.
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      (async () => {
-        const [cap] = await Promise.all([getBiometricCapability(), refreshLockConfig()]);
-        if (active) setBiometric(cap);
-      })();
+      getBiometricCapability()
+        .then((cap) => {
+          if (active) setBiometric(cap);
+        })
+        .catch(() => {});
       return () => {
         active = false;
       };
-    }, [refreshLockConfig])
+    }, [])
   );
 
-  const handleTurnOffPin = useCallback(() => {
-    Alert.alert('Turn off App Lock?', 'You will no longer need a PIN or fingerprint to open the app.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Turn off',
-        style: 'destructive',
-        onPress: async () => {
-          await clearPin();
-          await refreshLockConfig();
-          showToast('App Lock turned off', 'info');
-        },
-      },
-    ]);
-  }, [refreshLockConfig, showToast]);
-
-  const handleToggleBiometric = useCallback(
-    async (next: boolean) => {
-      if (next) {
-        // Confirm the modality works before persisting the preference.
-        const ok = await authenticateBiometric(`Confirm ${biometric?.label ?? 'biometrics'}`);
-        if (!ok) return;
-        await persistBiometric(true);
-        showToast(`${biometric?.label ?? 'Biometrics'} enabled`, 'success');
-      } else {
-        await persistBiometric(false);
-      }
-      await refreshLockConfig();
-    },
-    [biometric, refreshLockConfig, showToast]
-  );
+  // Turning biometrics on or the lock off asks for the PIN first (security/pin).
+  const handleToggleBiometric = async (next: boolean) => {
+    if (next) {
+      router.push('/security/pin?mode=biometric');
+      return;
+    }
+    try {
+      await setBiometricEnabled(false);
+    } catch {
+      showToast("Couldn't change this setting", 'error');
+    }
+  };
 
   const links = [
     { label: 'Quick Notes', icon: 'flash-outline' as const, href: '/quick-notes' as const },
@@ -170,7 +146,7 @@ export default function MoreScreen() {
         {/* Turn off */}
         {lockEnabled && (
           <TouchableOpacity
-            onPress={handleTurnOffPin}
+            onPress={() => router.push('/security/pin?mode=disable')}
             activeOpacity={0.7}
             className="flex-row items-center gap-3 py-2 border-t border-gray-100 dark:border-gray-700 mt-1"
           >

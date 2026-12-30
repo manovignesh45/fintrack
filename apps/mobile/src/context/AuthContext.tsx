@@ -3,12 +3,14 @@ import * as SecureStore from 'expo-secure-store';
 import type { User } from '@fintrack/shared';
 import { tokenCache, setOnUnauthorized, authApi, setApiLedgerId } from '../api/client';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { clearPin } from '../lib/appLock';
+import { adoptLegacyPin, clearPin, isPinSet, reconcilePinOwner } from '../lib/appLock';
 
 interface AuthContextType {
   user: User | null;
   token: string | null;
-  login: (user: User, token: string) => Promise<void>;
+  login: (user: User, token: string, refreshToken?: string) => Promise<void>;
+  /** Set by a password login when this device has no PIN yet: offer to create one. */
+  offerPinSetup: boolean;
   /** Pass { clearLock: true } for an explicit user logout so the device PIN /
    *  biometric is removed too. Transient/401 logouts keep the lock configured. */
   logout: (opts?: { clearLock?: boolean }) => Promise<void>;
@@ -26,11 +28,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [token, setToken] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [editMode, setEditMode] = useState(true);
+  const [offerPinSetup, setOfferPinSetup] = useState(false);
 
   const logout = useCallback(async (opts?: { clearLock?: boolean }) => {
     setUser(null);
     setToken(null);
     setApiLedgerId(null);
+    // End the session on the server too. Best effort: offline sign-out must work.
+    const refreshToken = tokenCache.getRefresh();
+    if (refreshToken) authApi.logout(refreshToken).catch(() => {});
     await tokenCache.clear();
     await AsyncStorage.removeItem('fintrack_ledger_id');
     // Only an explicit user logout wipes the device-local PIN/biometric. A
@@ -69,6 +75,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           await logout({ clearLock: true });
           return;
         }
+        await adoptLegacyPin(cachedUser.id).catch(() => {});
         setUser(cachedUser);
         setToken(savedToken);
         // Unconditional: a prior session in this app run may have left
@@ -84,7 +91,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .then((freshUser) => {
             // A newer login may have replaced this session while the request
             // was in flight — don't clobber it with the stale result.
-            if (tokenCache.get() !== savedToken) return;
+            // (The token may differ simply because it was just refreshed.)
+            if (!tokenCache.get() || freshUser.id !== cachedUser.id) return;
             SecureStore.setItemAsync('fintrack_user', JSON.stringify(freshUser)).catch(() => {});
             setUser(freshUser);
             setEditMode(freshUser.preferences?.editMode ?? true);
@@ -117,12 +125,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     updatePreferences({ editMode: v });
   };
 
-  const login = async (newUser: User, newToken: string) => {
+  const login = async (newUser: User, newToken: string, refreshToken?: string) => {
     // Populate the token cache FIRST. The api client reads the token from
     // tokenCache (in-memory), and LedgerContext fires /ledgers as soon as the
     // `token` state changes. If we flipped state before setting the cache, that
     // request would go out with the previous (or empty) token and 401.
-    await tokenCache.set(newToken);
+    await tokenCache.set(newToken, refreshToken);
     // A freshly logged-in user must NOT inherit the previous user's active
     // ledger — sending it would 403 as "you do not own this ledger".
     setApiLedgerId(null);
@@ -130,6 +138,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await SecureStore.setItemAsync('fintrack_user', JSON.stringify(newUser));
     if (newUser.preferences?.theme) {
       await SecureStore.setItemAsync('fintrack-theme', newUser.preferences.theme);
+    }
+    // Drop a PIN left behind by a different user before this session goes live.
+    try {
+      await reconcilePinOwner(newUser.id);
+      setOfferPinSetup(!(await isPinSet()));
+    } catch {
+      // Storage trouble must not block a valid password login.
+      await clearPin().catch(() => {});
+      setOfferPinSetup(false);
     }
     // Now activate the session — LedgerContext fetches with the token in place.
     setUser(newUser);
@@ -145,6 +162,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         token,
         login,
+        offerPinSetup,
         logout,
         isAuthenticated: !!token,
         loading,

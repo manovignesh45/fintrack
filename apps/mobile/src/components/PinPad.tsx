@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, Animated } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -11,10 +11,11 @@ interface PinPadProps {
   title: string;
   /** Optional secondary line under the title. */
   subtitle?: string;
-  /** Error message; rendered in red and triggers a shake + clear. */
+  /** Message under the dots, rendered in red. */
   error?: string;
-  /** Fired once the user has entered PIN_LENGTH digits. */
-  onComplete: (pin: string) => void;
+  /** Called with a full PIN. Resolve false to reject it (shakes the dots). Input is
+   *  ignored until it settles, then the digits are cleared either way. */
+  onComplete: (pin: string) => Promise<boolean>;
   /** Optional bottom-left key (e.g. a biometric button). */
   bottomLeft?: React.ReactNode;
   /** Disable input (e.g. while verifying). */
@@ -24,49 +25,51 @@ interface PinPadProps {
 /**
  * Reusable 4-digit PIN entry: masked dot indicators + a numeric keypad. Shared by
  * the lock screen and the PIN setup/change flow. Owns only the in-progress digit
- * buffer; parents react via onComplete and drive `error` to reset it.
+ * buffer; parents accept or reject each complete PIN through onComplete.
  */
 export function PinPad({ title, subtitle, error, onComplete, bottomLeft, disabled }: PinPadProps) {
   const colors = useThemeColors();
   const [digits, setDigits] = useState('');
-  const shake = useRef(new Animated.Value(0)).current;
+  // Source of truth for fast taps, which can arrive before a re-render.
+  const buffer = useRef('');
+  const busy = useRef(false);
+  const [shake] = useState(() => new Animated.Value(0));
 
-  // Clear the buffer and shake whenever the parent reports an error.
-  useEffect(() => {
-    if (error) {
-      setDigits('');
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      Animated.sequence([
-        Animated.timing(shake, { toValue: 10, duration: 50, useNativeDriver: true }),
-        Animated.timing(shake, { toValue: -10, duration: 50, useNativeDriver: true }),
-        Animated.timing(shake, { toValue: 6, duration: 50, useNativeDriver: true }),
-        Animated.timing(shake, { toValue: 0, duration: 50, useNativeDriver: true }),
-      ]).start();
+  const update = (next: string) => {
+    buffer.current = next;
+    setDigits(next);
+  };
+
+  const reject = () => {
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+    Animated.sequence(
+      [10, -10, 6, 0].map((toValue) => Animated.timing(shake, { toValue, duration: 50, useNativeDriver: true }))
+    ).start();
+  };
+
+  const press = async (key: string) => {
+    if (disabled || busy.current) return;
+    Haptics.selectionAsync().catch(() => {});
+    update(buffer.current + key);
+    if (buffer.current.length < PIN_LENGTH) return;
+
+    busy.current = true;
+    let accepted = false;
+    try {
+      accepted = await onComplete(buffer.current);
+    } catch {
+      // Treated as a rejection: the pad must never stay frozen.
     }
-  }, [error, shake]);
+    busy.current = false;
+    update('');
+    if (!accepted) reject();
+  };
 
-  const press = useCallback(
-    (key: string) => {
-      if (disabled) return;
-      Haptics.selectionAsync();
-      setDigits((prev) => {
-        if (prev.length >= PIN_LENGTH) return prev;
-        const next = prev + key;
-        if (next.length === PIN_LENGTH) {
-          // Defer so the last dot renders before the parent processes.
-          setTimeout(() => onComplete(next), 0);
-        }
-        return next;
-      });
-    },
-    [disabled, onComplete]
-  );
-
-  const backspace = useCallback(() => {
-    if (disabled) return;
-    Haptics.selectionAsync();
-    setDigits((prev) => prev.slice(0, -1));
-  }, [disabled]);
+  const backspace = () => {
+    if (disabled || busy.current) return;
+    Haptics.selectionAsync().catch(() => {});
+    update(buffer.current.slice(0, -1));
+  };
 
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
@@ -80,17 +83,19 @@ export function PinPad({ title, subtitle, error, onComplete, bottomLeft, disable
       )}
 
       {/* Dots */}
-      <Animated.View className="flex-row gap-4 mb-3" style={{ transform: [{ translateX: shake }] }}>
-        {Array.from({ length: PIN_LENGTH }).map((_, i) => (
-          <View
-            key={i}
-            className={`w-4 h-4 rounded-full border-2 ${
-              i < digits.length
-                ? 'bg-blue-600 border-blue-600 dark:bg-blue-500 dark:border-blue-500'
-                : 'border-gray-400 dark:border-gray-600'
-            }`}
-          />
-        ))}
+      <Animated.View style={{ transform: [{ translateX: shake }] }}>
+        <View className="flex-row gap-4 mb-3">
+          {Array.from({ length: PIN_LENGTH }).map((_, i) => (
+            <View
+              key={i}
+              className={`w-4 h-4 rounded-full border-2 ${
+                i < digits.length
+                  ? 'bg-blue-600 border-blue-600 dark:bg-blue-500 dark:border-blue-500'
+                  : 'border-gray-400 dark:border-gray-600'
+              }`}
+            />
+          ))}
+        </View>
       </Animated.View>
 
       <Text className="text-sm text-red-500 mb-4 h-5">{error ?? ''}</Text>
@@ -103,7 +108,7 @@ export function PinPad({ title, subtitle, error, onComplete, bottomLeft, disable
             onPress={() => press(k)}
             disabled={disabled}
             activeOpacity={0.6}
-            className="items-center justify-center m-2 rounded-full bg-gray-100 dark:bg-gray-800"
+            className={`items-center justify-center m-2 rounded-full bg-gray-100 dark:bg-gray-800 ${disabled ? 'opacity-40' : ''}`}
             style={{ width: 68, height: 68 }}
           >
             <Text className="text-2xl font-medium text-gray-800 dark:text-gray-100">{k}</Text>
@@ -118,13 +123,14 @@ export function PinPad({ title, subtitle, error, onComplete, bottomLeft, disable
           onPress={() => press('0')}
           disabled={disabled}
           activeOpacity={0.6}
-          className="items-center justify-center m-2 rounded-full bg-gray-100 dark:bg-gray-800"
+          className={`items-center justify-center m-2 rounded-full bg-gray-100 dark:bg-gray-800 ${disabled ? 'opacity-40' : ''}`}
           style={{ width: 68, height: 68 }}
         >
           <Text className="text-2xl font-medium text-gray-800 dark:text-gray-100">0</Text>
         </TouchableOpacity>
         <TouchableOpacity
           onPress={backspace}
+          accessibilityLabel="Delete"
           disabled={disabled}
           activeOpacity={0.6}
           className="items-center justify-center m-2"

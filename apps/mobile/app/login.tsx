@@ -50,26 +50,27 @@ export default function LoginScreen() {
   };
 
   const handleSubmit = async () => {
-    if (!username.trim() || !password.trim()) return;
+    // Autofill often adds a trailing space to the username.
+    const name = username.trim();
+    if (!name || (isForgotPassword ? !tempPassword || !newPassword : !password)) {
+      setError(isForgotPassword ? 'Fill in all three fields.' : 'Enter your username and password.');
+      return;
+    }
     Keyboard.dismiss();
     setError('');
     setSubmitting(true);
     try {
       if (isForgotPassword) {
-        await authApi.resetPassword({ username, temp_password: tempPassword, new_password: newPassword });
+        await authApi.resetPassword({ username: name, temp_password: tempPassword, new_password: newPassword });
         setIsForgotPassword(false);
         setPassword('');
         setTempPassword('');
         setNewPassword('');
         Alert.alert('Success', 'Password reset successfully. You can now login.');
-      } else if (isRegistering) {
-        await authApi.register({ username, password });
-        const loginRes = await authApi.login({ username, password });
-        await login(loginRes.user, loginRes.token);
-        applyUserTheme(loginRes.user.preferences?.theme);
       } else {
-        const res = await authApi.login({ username, password });
-        await login(res.user, res.token);
+        if (isRegistering) await authApi.register({ username: name, password });
+        const res = await authApi.login({ username: name, password, remember_device: true });
+        await login(res.user, res.token, res.refresh_token);
         applyUserTheme(res.user.preferences?.theme);
       }
     } catch (err: any) {

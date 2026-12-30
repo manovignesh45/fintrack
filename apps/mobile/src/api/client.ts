@@ -1,4 +1,4 @@
-import { createApiClient } from '@fintrack/shared';
+import { createApiClient, UnauthorizedError } from '@fintrack/shared';
 import * as SecureStore from 'expo-secure-store';
 
 const BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL || 'https://api.fintrack.devnerds.cloud/api';
@@ -22,6 +22,7 @@ const client = createApiClient({
     return tokenCache.get();
   },
   getLedgerId: () => currentLedgerId,
+  refreshSession: (failedToken) => refreshSession(failedToken),
   onUnauthorized: () => {
     tokenCache.clear();
     currentLedgerId = null;
@@ -29,16 +30,49 @@ const client = createApiClient({
   },
 });
 
+let refreshInFlight: Promise<boolean> | null = null;
+
+/**
+ * Renew an expired access token with the device's refresh token. Concurrent 401s
+ * share one refresh. Rejects on network/server errors so being offline never
+ * signs the user out.
+ */
+function refreshSession(failedToken: string): Promise<boolean> {
+  const current = tokenCache.get();
+  if (current !== failedToken) return Promise.resolve(!!current); // already renewed
+  const refreshToken = tokenCache.getRefresh();
+  if (!refreshToken) return Promise.resolve(false);
+
+  refreshInFlight ??= (async () => {
+    try {
+      const res = await client.authApi.refresh(refreshToken);
+      // Signed out (or in as someone else) while waiting: drop the result.
+      if (tokenCache.getRefresh() !== refreshToken) return false;
+      await tokenCache.setAccess(res.token);
+      return true;
+    } catch (err) {
+      if (err instanceof UnauthorizedError) return false;
+      throw err;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
 // In-memory token cache backed by SecureStore
 class TokenCache {
   private token: string | null = null;
+  private refreshToken: string | null = null;
   private loaded = false;
 
   async load(): Promise<string | null> {
     try {
       this.token = await SecureStore.getItemAsync('fintrack_token');
+      this.refreshToken = await SecureStore.getItemAsync('fintrack_refresh_token');
     } catch {
       this.token = null;
+      this.refreshToken = null;
     }
     this.loaded = true;
     return this.token;
@@ -48,14 +82,33 @@ class TokenCache {
     return this.token;
   }
 
-  async set(token: string) {
+  getRefresh(): string | null {
+    return this.refreshToken;
+  }
+
+  /** Start a session. Servers without device sessions send no refresh token. */
+  async set(token: string, refreshToken?: string) {
+    this.token = token;
+    this.refreshToken = refreshToken ?? null;
+    await SecureStore.setItemAsync('fintrack_token', token);
+    if (refreshToken) {
+      await SecureStore.setItemAsync('fintrack_refresh_token', refreshToken);
+    } else {
+      await SecureStore.deleteItemAsync('fintrack_refresh_token');
+    }
+  }
+
+  /** Replace only the access token, after a refresh. */
+  async setAccess(token: string) {
     this.token = token;
     await SecureStore.setItemAsync('fintrack_token', token);
   }
 
   async clear() {
     this.token = null;
+    this.refreshToken = null;
     await SecureStore.deleteItemAsync('fintrack_token');
+    await SecureStore.deleteItemAsync('fintrack_refresh_token');
     await SecureStore.deleteItemAsync('fintrack_user');
   }
 
