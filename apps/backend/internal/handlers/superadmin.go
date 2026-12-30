@@ -55,13 +55,13 @@ func (h *AccountHandler) AdminResetPassword(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	res, err := h.db.Exec(r.Context(), `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`, string(hashedPassword), req.UserID)
+	found, err := h.setPassword(r.Context(), req.UserID, string(hashedPassword))
 	if err != nil {
 		writeInternalError(w, err, "Failed to update password")
 		return
 	}
 	
-	if res.RowsAffected() == 0 {
+	if !found {
 		writeError(w, http.StatusNotFound, "User not found")
 		return
 	}

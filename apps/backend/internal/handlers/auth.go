@@ -10,7 +10,6 @@ import (
 	"os"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/fintrack/backend/internal/models"
 	"github.com/golang-jwt/jwt/v5"
@@ -150,27 +149,21 @@ func (h *AccountHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	expirationTime := time.Now().Add(72 * time.Hour)
-	claims := &Claims{
-		UserID:   user.ID,
-		Username: user.Username,
-		Role:     user.Role,
-		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(expirationTime),
-		},
+	res := models.AuthRes{User: user}
+	ttl := accessTokenTTL
+	if req.RememberDevice {
+		ttl = deviceAccessTokenTTL
+		if res.RefreshToken, err = h.createRefreshToken(r.Context(), user.ID); err != nil {
+			writeInternalError(w, err, "Failed to create session")
+			return
+		}
 	}
-
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	tokenString, err := token.SignedString(signingKey())
-	if err != nil {
+	if res.Token, err = signAccessToken(user, ttl); err != nil {
 		writeInternalError(w, err, "Failed to generate token")
 		return
 	}
 
-	writeJSON(w, http.StatusOK, models.AuthRes{
-		Token: tokenString,
-		User:  user,
-	})
+	writeJSON(w, http.StatusOK, res)
 }
 
 // Me returns the currently authenticated user. Clients call it on startup to
@@ -260,8 +253,7 @@ func (h *AccountHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err = h.db.Exec(r.Context(), `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`, string(hashedPassword), userID)
-	if err != nil {
+	if _, err = h.setPassword(r.Context(), userID, string(hashedPassword)); err != nil {
 		writeInternalError(w, err, "Failed to update password")
 		return
 	}

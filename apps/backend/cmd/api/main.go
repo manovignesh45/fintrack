@@ -80,6 +80,8 @@ func main() {
 	r.Route("/api", func(r chi.Router) {
 		// Auth
 		r.Post("/login", accountH.Login)
+		r.Post("/refresh", accountH.Refresh)
+		r.Post("/logout", accountH.Logout)
 		r.Post("/register", accountH.Register)
 		r.Post("/reset-password", accountH.ResetPassword)
 

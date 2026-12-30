@@ -20,6 +20,8 @@ export interface Ledger {
 
 export interface AuthResponse {
   token: string;
+  /** Only returned when logging in with remember_device. */
+  refresh_token?: string;
   user: User;
 }
 
@@ -267,6 +269,7 @@ export interface CategoryBreakdown {
 export interface LoginReq {
   username?: string;
   password?: string;
+  remember_device?: boolean;
 }
 
 export interface RegisterReq {

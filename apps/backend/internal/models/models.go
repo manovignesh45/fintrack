@@ -197,6 +197,12 @@ type User struct {
 type LoginReq struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+	// RememberDevice asks for a refresh token (long-lived device session).
+	RememberDevice bool `json:"remember_device"`
+}
+
+type RefreshReq struct {
+	RefreshToken string `json:"refresh_token"`
 }
 
 type RegisterReq struct {
@@ -213,8 +219,9 @@ type CreateLedgerReq struct {
 }
 
 type AuthRes struct {
-	Token string `json:"token"`
-	User  User   `json:"user"`
+	Token        string `json:"token"`
+	RefreshToken string `json:"refresh_token,omitempty"`
+	User         User   `json:"user"`
 }
 
 type CreateAccountReq struct {

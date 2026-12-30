@@ -28,12 +28,25 @@ export interface ApiClientConfig {
   getToken: () => string | null;
   getLedgerId: () => string | null;
   onUnauthorized: () => void;
+  /**
+   * Called when a request made with `failedToken` gets a 401. Resolve true once
+   * getToken() returns a newer token (the request is retried once), false if the
+   * session is over, or reject if that could not be determined (e.g. offline), in
+   * which case the user stays signed in.
+   */
+  refreshSession?: (failedToken: string) => Promise<boolean>;
 }
 
-export function createApiClient(config: ApiClientConfig) {
-  const { baseUrl, getToken, getLedgerId, onUnauthorized } = config;
+/** Their 401s mean "wrong credentials", not "your session expired". */
+const PUBLIC_AUTH_URLS = ['/login', '/register', '/reset-password', '/refresh', '/logout'];
 
-  async function request<T>(url: string, options?: RequestInit): Promise<T> {
+/** The server rejected the credentials or session (HTTP 401). */
+export class UnauthorizedError extends Error {}
+
+export function createApiClient(config: ApiClientConfig) {
+  const { baseUrl, getToken, getLedgerId, onUnauthorized, refreshSession } = config;
+
+  async function request<T>(url: string, options?: RequestInit, isRetry = false): Promise<T> {
     const token = getToken();
     const ledgerId = getLedgerId();
     const headers: Record<string, string> = {
@@ -61,10 +74,17 @@ export function createApiClient(config: ApiClientConfig) {
     });
 
     if (res.status === 401) {
-      if (url !== '/login') {
-        onUnauthorized();
+      if (PUBLIC_AUTH_URLS.includes(url)) {
+        const err = await res.json().catch(() => null);
+        throw new UnauthorizedError(err?.error || 'Invalid credentials');
       }
-      throw new Error('Invalid credentials or unauthorized');
+      // Auth is checked before a request does anything, so retrying is safe.
+      if (token && !isRetry && refreshSession && (await refreshSession(token))) {
+        return request<T>(url, options, true);
+      }
+      // Ignore a late 401 for a session that has since been replaced.
+      if (getToken() === token) onUnauthorized();
+      throw new UnauthorizedError('Invalid credentials or unauthorized');
     }
 
     if (!res.ok) {
@@ -79,6 +99,10 @@ export function createApiClient(config: ApiClientConfig) {
     me: () => request<User>('/me'),
     login: (data: LoginReq) =>
       request<AuthResponse>('/login', { method: 'POST', body: JSON.stringify(data) }),
+    refresh: (refreshToken: string) =>
+      request<AuthResponse>('/refresh', { method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }) }),
+    logout: (refreshToken: string) =>
+      request<void>('/logout', { method: 'POST', body: JSON.stringify({ refresh_token: refreshToken }) }),
     register: (data: RegisterReq) =>
       request<AuthResponse>('/register', { method: 'POST', body: JSON.stringify(data) }),
     resetPassword: (data: any) =>
