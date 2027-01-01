@@ -140,6 +140,7 @@ type Commitment struct {
 	InterestAmount  float64   `json:"interest_amount"`
 	Notes           string    `json:"notes,omitempty"`
 	IsActive        bool      `json:"is_active"`
+	IsReference     bool      `json:"is_reference"`
 	StartMonth      *string   `json:"start_month,omitempty"`
 	EndMonth        *string   `json:"end_month,omitempty"`
 	SortOrder       int       `json:"sort_order"`
@@ -161,17 +162,20 @@ type CommitmentPayment struct {
 // CommitmentStatus is a commitment resolved against a specific month.
 type CommitmentStatus struct {
 	Commitment
-	Status  string             `json:"status"` // "PAID" | "DUE"
-	DueDate string             `json:"due_date"`
-	Payment *CommitmentPayment `json:"payment,omitempty"`
+	Status            string             `json:"status"`   // "PAID" | "DUE" | "INACTIVE" | "REFERENCE"
+	DueDate           string             `json:"due_date"` // empty for a reference-only commitment
+	PaymentMethodName string             `json:"payment_method_name,omitempty"`
+	Payment           *CommitmentPayment `json:"payment,omitempty"`
 }
 
+// CommitmentsMonthResponse totals: Total = PaidTotal + DueTotal + OthersTotal.
 type CommitmentsMonthResponse struct {
-	Month     string             `json:"month"`
-	Total     float64            `json:"total"`
-	PaidTotal float64            `json:"paid_total"`
-	DueTotal  float64            `json:"due_total"`
-	Items     []CommitmentStatus `json:"items"`
+	Month       string             `json:"month"`
+	Total       float64            `json:"total"`
+	PaidTotal   float64            `json:"paid_total"`
+	DueTotal    float64            `json:"due_total"`
+	OthersTotal float64            `json:"others_total"` // reference-only commitments
+	Items       []CommitmentStatus `json:"items"`
 }
 
 type Ledger struct {
@@ -325,9 +329,12 @@ type CreateCommitmentReq struct {
 	InterestAmount  float64  `json:"interest_amount"`
 	Notes           string   `json:"notes,omitempty"`
 	IsActive        *bool    `json:"is_active,omitempty"`
-	StartMonth      *string  `json:"start_month,omitempty"`
-	EndMonth        *string  `json:"end_month,omitempty"`
-	SortOrder       int      `json:"sort_order"`
+	// IsReference omitted on update keeps the stored value, so a client that
+	// predates the field cannot turn a reference-only item back into a bill.
+	IsReference *bool   `json:"is_reference,omitempty"`
+	StartMonth  *string `json:"start_month,omitempty"`
+	EndMonth    *string `json:"end_month,omitempty"`
+	SortOrder   int     `json:"sort_order"`
 }
 
 type UpdateCommitmentReq = CreateCommitmentReq
@@ -397,4 +404,3 @@ type TransactionSuggestion struct {
 	Frequency       int      `json:"frequency"`
 	LastUsed        string   `json:"last_used"`
 }
-

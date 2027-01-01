@@ -23,11 +23,13 @@ const (
 	commitmentStatusPaid     = "PAID"
 	commitmentStatusDue      = "DUE"
 	commitmentStatusInactive = "INACTIVE"
+	// Reference-only: counted in the total, never due and never payable.
+	commitmentStatusReference = "REFERENCE"
 )
 
 const commitmentCols = `c.id, c.ledger_id, c.name, c.amount, c.nature, c.due_day,
 	c.source_account_id, c.target_account_id, c.sub_category_id, c.payment_method_id,
-	c.principal_amount, c.interest_amount, c.notes, c.is_active,
+	c.principal_amount, c.interest_amount, c.notes, c.is_active, c.is_reference,
 	c.start_month, c.end_month, c.sort_order, c.created_at, c.updated_at`
 
 type CommitmentHandler struct {
@@ -56,9 +58,11 @@ func (h *CommitmentHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := `SELECT ` + commitmentCols + `,
-			p.id, p.ledger_id, p.commitment_id, p.period, p.transaction_id, p.amount, p.paid_on, p.created_at
+			p.id, p.ledger_id, p.commitment_id, p.period, p.transaction_id, p.amount, p.paid_on, p.created_at,
+			pm.name
 		FROM commitments c
 		LEFT JOIN commitment_payments p ON p.commitment_id = c.id AND p.period = $2
+		LEFT JOIN payment_methods pm ON pm.id = c.payment_method_id
 		WHERE c.ledger_id = $1
 		ORDER BY c.sort_order, c.due_day, c.name`
 
@@ -81,15 +85,7 @@ func (h *CommitmentHandler) List(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		switch item.Status {
-		case commitmentStatusPaid:
-			resp.Total += item.Payment.Amount
-			resp.PaidTotal += item.Payment.Amount
-		case commitmentStatusDue:
-			resp.Total += item.Amount
-			resp.DueTotal += item.Amount
-		}
-
+		addToCommitmentTotals(&resp, item)
 		resp.Items = append(resp.Items, item)
 	}
 	if rows.Err() != nil {
@@ -113,12 +109,18 @@ func (h *CommitmentHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sourceID, err := h.resolveSourceAccount(r.Context(), ledgerID, req.SourceAccountID)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "No source account available. Create an asset account first.")
-		return
+	isReference := req.IsReference != nil && *req.IsReference
+	if isReference {
+		// Never paid from the app, so no source account is needed.
+		req.SourceAccountID = 0
+	} else {
+		sourceID, err := h.resolveSourceAccount(r.Context(), ledgerID, req.SourceAccountID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "No source account available. Create an asset account first.")
+			return
+		}
+		req.SourceAccountID = sourceID
 	}
-	req.SourceAccountID = sourceID
 
 	startMonth, endMonth, err := normalizeCommitmentReq(&req)
 	if err != nil {
@@ -134,12 +136,12 @@ func (h *CommitmentHandler) Create(w http.ResponseWriter, r *http.Request) {
 	row := h.db.QueryRow(r.Context(),
 		`INSERT INTO commitments (ledger_id, name, amount, nature, due_day, source_account_id,
 			target_account_id, sub_category_id, payment_method_id, principal_amount, interest_amount,
-			notes, is_active, start_month, end_month, sort_order)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+			notes, is_active, start_month, end_month, sort_order, is_reference)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 		 RETURNING `+strings.ReplaceAll(commitmentCols, "c.", ""),
-		ledgerID, strings.TrimSpace(req.Name), req.Amount, req.Nature, req.DueDay, req.SourceAccountID,
+		ledgerID, strings.TrimSpace(req.Name), req.Amount, req.Nature, req.DueDay, nilIfZero(req.SourceAccountID),
 		req.TargetAccountID, req.SubCategoryID, req.PaymentMethodID, req.PrincipalAmount, req.InterestAmount,
-		nilIfEmpty(req.Notes), isActive, startMonth, endMonth, req.SortOrder)
+		nilIfEmpty(req.Notes), isActive, startMonth, endMonth, req.SortOrder, isReference)
 
 	c, err := scanCommitmentRow(row)
 	if err != nil {
@@ -200,12 +202,29 @@ func (h *CommitmentHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sourceID, err := h.resolveSourceAccount(r.Context(), ledgerID, req.SourceAccountID)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "No source account available. Create an asset account first.")
-		return
+	if req.IsReference == nil {
+		var stored bool
+		if err := h.db.QueryRow(r.Context(),
+			"SELECT is_reference FROM commitments WHERE id = $1 AND ledger_id = $2", id, ledgerID).Scan(&stored); err != nil {
+			writeError(w, http.StatusNotFound, "Commitment not found")
+			return
+		}
+		stored = stored && req.Nature != models.NatureEMIPayment
+		req.IsReference = &stored
 	}
-	req.SourceAccountID = sourceID
+
+	isReference := req.IsReference != nil && *req.IsReference
+	if isReference {
+		// Never paid from the app, so no source account is needed.
+		req.SourceAccountID = 0
+	} else {
+		sourceID, err := h.resolveSourceAccount(r.Context(), ledgerID, req.SourceAccountID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "No source account available. Create an asset account first.")
+			return
+		}
+		req.SourceAccountID = sourceID
+	}
 
 	startMonth, endMonth, err := normalizeCommitmentReq(&req)
 	if err != nil {
@@ -223,14 +242,14 @@ func (h *CommitmentHandler) Update(w http.ResponseWriter, r *http.Request) {
 			source_account_id = $5, target_account_id = $6, sub_category_id = $7,
 			payment_method_id = $8, principal_amount = $9, interest_amount = $10,
 			notes = $11, is_active = $12, start_month = $13, end_month = $14,
-			sort_order = $15, updated_at = CURRENT_TIMESTAMP
-		 WHERE id = $16 AND ledger_id = $17
+			sort_order = $15, is_reference = $16, updated_at = CURRENT_TIMESTAMP
+		 WHERE id = $17 AND ledger_id = $18
 		 RETURNING `+strings.ReplaceAll(commitmentCols, "c.", ""),
 		strings.TrimSpace(req.Name), req.Amount, req.Nature, req.DueDay,
-		req.SourceAccountID, req.TargetAccountID, req.SubCategoryID,
+		nilIfZero(req.SourceAccountID), req.TargetAccountID, req.SubCategoryID,
 		req.PaymentMethodID, req.PrincipalAmount, req.InterestAmount,
 		nilIfEmpty(req.Notes), isActive, startMonth, endMonth,
-		req.SortOrder, id, ledgerID)
+		req.SortOrder, isReference, id, ledgerID)
 
 	c, err := scanCommitmentRow(row)
 	if err != nil {
@@ -310,6 +329,11 @@ func (h *CommitmentHandler) Pay(w http.ResponseWriter, r *http.Request) {
 	c, err := scanCommitmentRow(cRow)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "Commitment not found")
+		return
+	}
+
+	if c.IsReference {
+		writeError(w, http.StatusBadRequest, "This commitment is for reference only and cannot be paid")
 		return
 	}
 
@@ -499,6 +523,42 @@ func (h *CommitmentHandler) Unpay(w http.ResponseWriter, r *http.Request) {
 
 // --- Helpers ---
 
+// addToCommitmentTotals adds one resolved item to the month's totals. Inactive
+// items are not counted.
+func addToCommitmentTotals(resp *models.CommitmentsMonthResponse, item models.CommitmentStatus) {
+	switch item.Status {
+	case commitmentStatusPaid:
+		resp.Total += item.Payment.Amount
+		resp.PaidTotal += item.Payment.Amount
+	case commitmentStatusDue:
+		resp.Total += item.Amount
+		resp.DueTotal += item.Amount
+	case commitmentStatusReference:
+		resp.Total += item.Amount
+		resp.OthersTotal += item.Amount
+	}
+}
+
+// unpaidCommitmentStatus resolves a commitment with no payment in the month.
+func unpaidCommitmentStatus(c models.Commitment, month time.Time) string {
+	switch {
+	case !commitmentActiveIn(c, month):
+		return commitmentStatusInactive
+	case c.IsReference:
+		return commitmentStatusReference
+	default:
+		return commitmentStatusDue
+	}
+}
+
+// nilIfZero stores an unset account ID as NULL.
+func nilIfZero(id int) *int {
+	if id == 0 {
+		return nil
+	}
+	return &id
+}
+
 // isUniqueViolation reports whether err is a Postgres unique-constraint breach,
 // so a duplicate commitment name reads as a 409 instead of a generic 500.
 func isUniqueViolation(err error) bool {
@@ -567,11 +627,21 @@ func normalizeCommitmentReq(req *models.CreateCommitmentReq) (*time.Time, *time.
 		req.Nature = models.NatureExpense
 	}
 
+	sourceAccountID := req.SourceAccountID
+	if req.IsReference != nil && *req.IsReference {
+		if req.Nature != models.NatureExpense {
+			return nil, nil, fmt.Errorf("only a bill or expense can be for reference only")
+		}
+		// It has no source account; this placeholder only satisfies
+		// validateTransactionReq.
+		sourceAccountID = 1
+	}
+
 	txReq := models.CreateTransactionReq{
 		Title:           req.Name,
 		Amount:          req.Amount,
 		Nature:          req.Nature,
-		SourceAccountID: req.SourceAccountID,
+		SourceAccountID: sourceAccountID,
 		TargetAccountID: req.TargetAccountID,
 		PrincipalAmount: req.PrincipalAmount,
 		InterestAmount:  req.InterestAmount,
@@ -622,7 +692,7 @@ func scanCommitmentRow(row pgx.Row) (models.Commitment, error) {
 	var startMonth, endMonth *time.Time
 	err := row.Scan(&c.ID, &c.LedgerID, &c.Name, &c.Amount, &c.Nature, &c.DueDay,
 		&c.SourceAccountID, &c.TargetAccountID, &c.SubCategoryID, &c.PaymentMethodID,
-		&c.PrincipalAmount, &c.InterestAmount, &notes, &c.IsActive,
+		&c.PrincipalAmount, &c.InterestAmount, &notes, &c.IsActive, &c.IsReference,
 		&startMonth, &endMonth, &c.SortOrder, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return c, err
@@ -641,25 +711,28 @@ func scanCommitmentWithPayment(rows pgx.Rows, month time.Time) (models.Commitmen
 	var payTransactionID *int
 	var payAmount *float64
 	var payCreatedAt *time.Time
+	var paymentMethodName *string
 
 	err := rows.Scan(&c.ID, &c.LedgerID, &c.Name, &c.Amount, &c.Nature, &c.DueDay,
 		&c.SourceAccountID, &c.TargetAccountID, &c.SubCategoryID, &c.PaymentMethodID,
-		&c.PrincipalAmount, &c.InterestAmount, &notes, &c.IsActive,
+		&c.PrincipalAmount, &c.InterestAmount, &notes, &c.IsActive, &c.IsReference,
 		&startMonth, &endMonth, &c.SortOrder, &c.CreatedAt, &c.UpdatedAt,
 		&payID, &payLedgerID, &payCommitmentID, &payPeriod, &payTransactionID,
-		&payAmount, &payPaidOn, &payCreatedAt)
+		&payAmount, &payPaidOn, &payCreatedAt, &paymentMethodName)
 	if err != nil {
 		return models.CommitmentStatus{}, err
 	}
 	applyCommitmentNullables(&c, notes, startMonth, endMonth)
 
-	item := models.CommitmentStatus{
-		Commitment: c,
-		DueDate:    commitmentDueDate(month, c.DueDay).Format("2006-01-02"),
+	item := models.CommitmentStatus{Commitment: c}
+	if !c.IsReference {
+		item.DueDate = commitmentDueDate(month, c.DueDay).Format("2006-01-02")
+	}
+	if paymentMethodName != nil {
+		item.PaymentMethodName = *paymentMethodName
 	}
 
-	switch {
-	case payID != nil:
+	if payID != nil {
 		// A recorded payment always wins: it happened, even if the commitment
 		// has since been paused or its window moved.
 		item.Status = commitmentStatusPaid
@@ -673,10 +746,8 @@ func scanCommitmentWithPayment(rows pgx.Rows, month time.Time) (models.Commitmen
 			PaidOn:        payPaidOn.Format("2006-01-02"),
 			CreatedAt:     *payCreatedAt,
 		}
-	case commitmentActiveIn(c, month):
-		item.Status = commitmentStatusDue
-	default:
-		item.Status = commitmentStatusInactive
+	} else {
+		item.Status = unpaidCommitmentStatus(c, month)
 	}
 
 	return item, nil

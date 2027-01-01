@@ -54,6 +54,7 @@ export default function CommitmentsPage() {
     upcoming,
     paid,
     inactive,
+    others,
     stats,
   } = useCommitmentsMonth(month);
 
@@ -182,35 +183,41 @@ export default function CommitmentsPage() {
       </div>
 
       {/* Progress & Totals Card */}
-      {!loading && stats.totalActiveCount > 0 && (
+      {!loading && stats.totalActiveCount + others.length > 0 && (
         <div className="bg-white dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700 space-y-3.5 shadow-xs">
           {/* Progress Header */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-gray-700 dark:text-gray-200">
-                {fmtAmount(data.paid_total)} / {fmtAmount(data.total)} paid
-              </span>
-              <div className="flex items-center gap-1.5">
-                <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                  {stats.amountPercent}%
+          {stats.totalActiveCount > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-gray-700 dark:text-gray-200">
+                  {fmtAmount(data.paid_total)} / {fmtAmount(stats.trackedTotal)} paid
                 </span>
-                <span className="text-gray-400 text-[11px]">
-                  ({stats.paidCount}/{stats.totalActiveCount} items)
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                    {stats.amountPercent}%
+                  </span>
+                  <span className="text-gray-400 text-[11px]">
+                    ({stats.paidCount}/{stats.totalActiveCount} items)
+                  </span>
+                </div>
+              </div>
+
+              {/* Visual Progress Bar */}
+              <div className="w-full bg-gray-100 dark:bg-gray-700 rounded-full h-2.5 overflow-hidden">
+                <div
+                  className="bg-emerald-500 h-full rounded-full transition-all duration-500 ease-out"
+                  style={{ width: `${Math.min(100, Math.max(0, stats.amountPercent))}%` }}
+                />
               </div>
             </div>
-
-            {/* Visual Progress Bar */}
-            <div className="w-full bg-gray-100 dark:bg-gray-700 rounded-full h-2.5 overflow-hidden">
-              <div
-                className="bg-emerald-500 h-full rounded-full transition-all duration-500 ease-out"
-                style={{ width: `${Math.min(100, Math.max(0, stats.amountPercent))}%` }}
-              />
-            </div>
-          </div>
+          )}
 
           {/* Amount Breakdown Grid */}
-          <div className="grid grid-cols-3 gap-2 pt-2 border-t border-gray-100 dark:border-gray-700/80">
+          <div
+            className={`grid gap-2 ${others.length > 0 ? 'grid-cols-4' : 'grid-cols-3'} ${
+              stats.totalActiveCount > 0 ? 'pt-2 border-t border-gray-100 dark:border-gray-700/80' : ''
+            }`}
+          >
             <div className="text-center">
               <p className="text-[10px] text-gray-500 dark:text-gray-400 font-medium uppercase tracking-wider">Total</p>
               <p className="text-sm font-bold text-gray-800 dark:text-gray-200">{fmtAmount(data.total)}</p>
@@ -223,6 +230,12 @@ export default function CommitmentsPage() {
               <p className="text-[10px] text-gray-500 dark:text-gray-400 font-medium uppercase tracking-wider">Remaining</p>
               <p className="text-sm font-bold text-red-600 dark:text-red-400">{fmtAmount(data.due_total)}</p>
             </div>
+            {others.length > 0 && (
+              <div className="text-center border-l border-gray-100 dark:border-gray-700/80">
+                <p className="text-[10px] text-gray-500 dark:text-gray-400 font-medium uppercase tracking-wider">Others</p>
+                <p className="text-sm font-bold text-gray-600 dark:text-gray-300">{fmtAmount(data.others_total)}</p>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -319,7 +332,34 @@ export default function CommitmentsPage() {
             </div>
           )}
 
-          {/* 4. PAID GROUP */}
+          {/* 4. OTHERS GROUP (reference only) */}
+          {others.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between px-0.5">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-gray-400" />
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-gray-600 dark:text-gray-400">
+                    Others ({others.length})
+                  </h3>
+                </div>
+                <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+                  {fmtAmount(data.others_total)}
+                </span>
+              </div>
+              <div className="space-y-2.5">
+                {others.map((item) => (
+                  <CommitmentRow
+                    key={item.id}
+                    item={item}
+                    busy={busyId === item.id}
+                    {...rowProps}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* 5. PAID GROUP */}
           {paid.length > 0 && (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between px-0.5">
@@ -354,7 +394,7 @@ export default function CommitmentsPage() {
             </div>
           )}
 
-          {/* 5. INACTIVE / PAUSED GROUP */}
+          {/* 6. INACTIVE / PAUSED GROUP */}
           {inactive.length > 0 && (
             <div className="space-y-2.5 pt-2">
               <div className="flex items-center justify-between px-0.5">

@@ -9,6 +9,7 @@ const EMPTY: CommitmentsMonthResponse = {
   total: 0,
   paid_total: 0,
   due_total: 0,
+  others_total: 0,
   items: [],
 };
 
@@ -30,7 +31,7 @@ export function shiftMonth(key: string, delta: number) {
 
 export const fmtAmount = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 
-export type CommitmentUrgency = 'overdue' | 'due_soon' | 'upcoming' | 'paid' | 'inactive';
+export type CommitmentUrgency = 'overdue' | 'due_soon' | 'upcoming' | 'paid' | 'inactive' | 'reference';
 
 export interface DueInfo {
   urgency: CommitmentUrgency;
@@ -61,6 +62,13 @@ export function getDueInfo(item: CommitmentStatus, month: string): DueInfo {
     return {
       urgency: 'paid',
       label: dateStr ? `Paid ${dateStr}` : 'Paid',
+    };
+  }
+
+  if (item.status === 'REFERENCE') {
+    return {
+      urgency: 'reference',
+      label: item.payment_method_name || 'For reference only',
     };
   }
 
@@ -197,6 +205,7 @@ export function useCommitmentsMonth(month: string) {
     const upcoming: CommitmentStatus[] = [];
     const paid: CommitmentStatus[] = [];
     const inactive: CommitmentStatus[] = [];
+    const others: CommitmentStatus[] = [];
 
     for (const item of data.items) {
       const info = getDueInfo(item, month);
@@ -216,6 +225,9 @@ export function useCommitmentsMonth(month: string) {
         case 'inactive':
           inactive.push(item);
           break;
+        case 'reference':
+          others.push(item);
+          break;
       }
     }
 
@@ -234,7 +246,9 @@ export function useCommitmentsMonth(month: string) {
     const totalActiveCount = overdue.length + dueSoon.length + upcoming.length + paid.length;
     const paidCount = paid.length;
     const countPercent = totalActiveCount > 0 ? Math.round((paidCount / totalActiveCount) * 100) : 0;
-    const amountPercent = data.total > 0 ? Math.round((data.paid_total / data.total) * 100) : 0;
+    // Reference-only items are never paid, so progress leaves them out.
+    const trackedTotal = data.paid_total + data.due_total;
+    const amountPercent = trackedTotal > 0 ? Math.round((data.paid_total / trackedTotal) * 100) : 0;
 
     return {
       overdue,
@@ -242,6 +256,7 @@ export function useCommitmentsMonth(month: string) {
       upcoming,
       paid,
       inactive,
+      others,
       active,
       paused,
       stats: {
@@ -250,9 +265,10 @@ export function useCommitmentsMonth(month: string) {
         dueCount: overdue.length + dueSoon.length + upcoming.length,
         countPercent,
         amountPercent,
+        trackedTotal,
       },
     };
-  }, [data.items, data.paid_total, data.total, month]);
+  }, [data.items, data.paid_total, data.due_total, month]);
 
   return { data, loading, reload, busyId, pay, unpay, remove, ...groups };
 }
@@ -429,7 +445,7 @@ export function CommitmentRow({
             </svg>
             <span>{busy ? '...' : 'Paid'}</span>
           </button>
-        ) : (
+        ) : isDue ? (
           <button
             type="button"
             onTouchStart={(e) => e.stopPropagation()}
@@ -450,7 +466,7 @@ export function CommitmentRow({
               </>
             )}
           </button>
-        )}
+        ) : null}
 
         {/* Edit & Delete Controls (Only in Edit Mode) */}
         {onEdit && onDelete && (

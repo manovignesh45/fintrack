@@ -57,6 +57,10 @@ export function getDueInfo(item: CommitmentStatus, month: string) {
     return { urgency: 'paid', label: dateStr ? `Paid ${dateStr}` : 'Paid' };
   }
 
+  if (item.status === 'REFERENCE') {
+    return { urgency: 'reference', label: item.payment_method_name || 'For reference only' };
+  }
+
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const currMonth = currentMonthKey();
@@ -156,7 +160,10 @@ export default function CommitmentsDashboard({ showHeader = false }: Props) {
   const paid = useMemo(() => items.filter((i) => i.status === 'PAID'), [items]);
   const inactive = useMemo(() => items.filter((i) => i.status === 'INACTIVE'), [items]);
 
-  const totalCount = items.filter((i) => i.status !== 'INACTIVE').length;
+  const others = useMemo(() => items.filter((i) => i.status === 'REFERENCE'), [items]);
+
+  // Reference-only items are never paid, so progress leaves them out.
+  const totalCount = items.filter((i) => i.status !== 'INACTIVE' && i.status !== 'REFERENCE').length;
   const paidCount = paid.length;
   const percentPaid = totalCount ? Math.round((paidCount / totalCount) * 100) : 0;
 
@@ -248,7 +255,7 @@ export default function CommitmentsDashboard({ showHeader = false }: Props) {
               )}
             </View>
             <Text className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-              {dueInfo.label} · Due day {item.due_day}
+              {item.is_reference ? dueInfo.label : `${dueInfo.label} · Due day ${item.due_day}`}
             </Text>
           </View>
 
@@ -264,49 +271,51 @@ export default function CommitmentsDashboard({ showHeader = false }: Props) {
           </View>
         </View>
 
-        {/* Card Footer Actions */}
-        <View className="flex-row items-center justify-between pt-2 mt-2 border-t border-gray-100 dark:border-gray-700/60">
-          <View className="flex-row items-center gap-2">
-            {editMode && (
-              <>
-                <TouchableOpacity
-                  onPress={() => router.push(`/commitments/${item.id}/edit` as any)}
-                  className="px-2.5 py-1 rounded bg-blue-50 dark:bg-blue-900/30"
-                >
-                  <Text className="text-xs font-semibold text-blue-600 dark:text-blue-400">Edit</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => handleDelete(item)}
-                  className="px-2.5 py-1 rounded bg-red-50 dark:bg-red-900/30"
-                >
-                  <Text className="text-xs font-semibold text-red-600 dark:text-red-400">Del</Text>
-                </TouchableOpacity>
-              </>
-            )}
-          </View>
+        {/* Card Footer Actions (a reference-only card has none outside edit mode) */}
+        {(editMode || item.status !== 'REFERENCE') && (
+          <View className="flex-row items-center justify-between pt-2 mt-2 border-t border-gray-100 dark:border-gray-700/60">
+            <View className="flex-row items-center gap-2">
+              {editMode && (
+                <>
+                  <TouchableOpacity
+                    onPress={() => router.push(`/commitments/${item.id}/edit` as any)}
+                    className="px-2.5 py-1 rounded bg-blue-50 dark:bg-blue-900/30"
+                  >
+                    <Text className="text-xs font-semibold text-blue-600 dark:text-blue-400">Edit</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => handleDelete(item)}
+                    className="px-2.5 py-1 rounded bg-red-50 dark:bg-red-900/30"
+                  >
+                    <Text className="text-xs font-semibold text-red-600 dark:text-red-400">Del</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
 
-          <View className="ml-auto">
-            {isPaid ? (
-              <TouchableOpacity
-                onPress={() => handleUnpay(item)}
-                className="flex-row items-center gap-1 px-3 py-1 bg-green-50 dark:bg-green-950 border border-green-200 dark:border-green-800 rounded-lg"
-              >
-                <Ionicons name="checkmark-circle" size={14} color="#16a34a" />
-                <Text className="text-xs font-semibold text-green-700 dark:text-green-300">Paid</Text>
-              </TouchableOpacity>
-            ) : item.status === 'DUE' ? (
-              <TouchableOpacity
-                onPress={() => setPayingItem(item)}
-                className="px-4 py-1.5 bg-blue-600 dark:bg-blue-500 rounded-lg flex-row items-center gap-1 shadow-sm"
-              >
-                <Text className="text-xs font-semibold text-white">Pay</Text>
-                <Ionicons name="chevron-forward" size={12} color="#ffffff" />
-              </TouchableOpacity>
-            ) : (
-              <Text className="text-xs text-gray-400 italic">Inactive</Text>
-            )}
+            <View className="ml-auto">
+              {isPaid ? (
+                <TouchableOpacity
+                  onPress={() => handleUnpay(item)}
+                  className="flex-row items-center gap-1 px-3 py-1 bg-green-50 dark:bg-green-950 border border-green-200 dark:border-green-800 rounded-lg"
+                >
+                  <Ionicons name="checkmark-circle" size={14} color="#16a34a" />
+                  <Text className="text-xs font-semibold text-green-700 dark:text-green-300">Paid</Text>
+                </TouchableOpacity>
+              ) : item.status === 'DUE' ? (
+                <TouchableOpacity
+                  onPress={() => setPayingItem(item)}
+                  className="px-4 py-1.5 bg-blue-600 dark:bg-blue-500 rounded-lg flex-row items-center gap-1 shadow-sm"
+                >
+                  <Text className="text-xs font-semibold text-white">Pay</Text>
+                  <Ionicons name="chevron-forward" size={12} color="#ffffff" />
+                </TouchableOpacity>
+              ) : item.status === 'INACTIVE' ? (
+                <Text className="text-xs text-gray-400 italic">Inactive</Text>
+              ) : null}
+            </View>
           </View>
-        </View>
+        )}
       </View>
     );
   };
@@ -353,27 +362,36 @@ export default function CommitmentsDashboard({ showHeader = false }: Props) {
         ) : (
           <>
             {/* Overview & Progress Card */}
-            {data && totalCount > 0 && (
+            {data && totalCount + others.length > 0 && (
               <View className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-4 mb-4">
-                <View className="flex-row items-baseline justify-between mb-2">
-                  <Text className="text-xs font-semibold text-gray-600 dark:text-gray-300">
-                    ₹{data.paid_total.toLocaleString('en-IN')} / ₹{data.total.toLocaleString('en-IN')} paid
-                  </Text>
-                  <Text className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                    {percentPaid}% ({paidCount}/{totalCount})
-                  </Text>
-                </View>
+                {totalCount > 0 && (
+                  <>
+                    <View className="flex-row items-baseline justify-between mb-2">
+                      <Text className="text-xs font-semibold text-gray-600 dark:text-gray-300">
+                        ₹{data.paid_total.toLocaleString('en-IN')} / ₹
+                        {(data.paid_total + data.due_total).toLocaleString('en-IN')} paid
+                      </Text>
+                      <Text className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                        {percentPaid}% ({paidCount}/{totalCount})
+                      </Text>
+                    </View>
 
-                {/* Progress Bar */}
-                <View className="w-full bg-gray-100 dark:bg-gray-700 rounded-full h-2.5 overflow-hidden">
-                  <View
-                    className="bg-emerald-500 h-full rounded-full"
-                    style={{ width: `${Math.min(100, Math.max(0, percentPaid))}%` }}
-                  />
-                </View>
+                    {/* Progress Bar */}
+                    <View className="w-full bg-gray-100 dark:bg-gray-700 rounded-full h-2.5 overflow-hidden">
+                      <View
+                        className="bg-emerald-500 h-full rounded-full"
+                        style={{ width: `${Math.min(100, Math.max(0, percentPaid))}%` }}
+                      />
+                    </View>
+                  </>
+                )}
 
                 {/* Stats Breakdown */}
-                <View className="flex-row justify-between pt-3 mt-3 border-t border-gray-100 dark:border-gray-700">
+                <View
+                  className={`flex-row justify-between ${
+                    totalCount > 0 ? 'pt-3 mt-3 border-t border-gray-100 dark:border-gray-700' : ''
+                  }`}
+                >
                   <View className="items-center flex-1">
                     <Text className="text-[10px] text-gray-400 uppercase font-semibold">Total</Text>
                     <Text className="text-sm font-bold text-gray-800 dark:text-gray-200">
@@ -392,6 +410,14 @@ export default function CommitmentsDashboard({ showHeader = false }: Props) {
                       ₹{data.due_total.toLocaleString('en-IN')}
                     </Text>
                   </View>
+                  {others.length > 0 && (
+                    <View className="items-center flex-1 border-l border-gray-100 dark:border-gray-700">
+                      <Text className="text-[10px] text-gray-400 uppercase font-semibold">Others</Text>
+                      <Text className="text-sm font-bold text-gray-600 dark:text-gray-300">
+                        ₹{data.others_total.toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+                  )}
                 </View>
               </View>
             )}
@@ -455,7 +481,25 @@ export default function CommitmentsDashboard({ showHeader = false }: Props) {
                   </View>
                 )}
 
-                {/* 4. PAID */}
+                {/* 4. OTHERS (reference only) */}
+                {others.length > 0 && data && (
+                  <View className="mb-4">
+                    <View className="flex-row items-center justify-between mb-2">
+                      <View className="flex-row items-center gap-1.5">
+                        <View className="w-2 h-2 rounded-full bg-gray-400" />
+                        <Text className="text-xs font-bold uppercase tracking-wider text-gray-600 dark:text-gray-400">
+                          Others ({others.length})
+                        </Text>
+                      </View>
+                      <Text className="text-xs font-semibold text-gray-500 dark:text-gray-400">
+                        ₹{data.others_total.toLocaleString('en-IN')}
+                      </Text>
+                    </View>
+                    {others.map(renderCommitmentCard)}
+                  </View>
+                )}
+
+                {/* 5. PAID */}
                 {paid.length > 0 && (
                   <View className="mb-4">
                     <TouchableOpacity
@@ -478,7 +522,7 @@ export default function CommitmentsDashboard({ showHeader = false }: Props) {
                   </View>
                 )}
 
-                {/* 5. INACTIVE */}
+                {/* 6. INACTIVE */}
                 {inactive.length > 0 && (
                   <View className="mb-4">
                     <TouchableOpacity

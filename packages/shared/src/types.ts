@@ -159,7 +159,7 @@ export interface TransactionSuggestion {
 }
 
 
-export type CommitmentStatusValue = 'PAID' | 'DUE' | 'INACTIVE';
+export type CommitmentStatusValue = 'PAID' | 'DUE' | 'INACTIVE' | 'REFERENCE';
 
 /** A fixed obligation that recurs every month (EMI, bill, subscription, chit fund). */
 export interface Commitment {
@@ -177,6 +177,8 @@ export interface Commitment {
   interest_amount: number;
   notes?: string;
   is_active: boolean;
+  /** No due date and never paid in the app; only counted in the monthly total. */
+  is_reference: boolean;
   start_month?: string;
   end_month?: string;
   sort_order: number;
@@ -198,7 +200,9 @@ export interface CommitmentPayment {
 /** A commitment resolved against a specific month. */
 export interface CommitmentStatus extends Commitment {
   status: CommitmentStatusValue;
+  /** Empty for a reference-only commitment. */
   due_date: string;
+  payment_method_name?: string;
   payment?: CommitmentPayment;
 }
 
@@ -207,6 +211,8 @@ export interface CommitmentsMonthResponse {
   total: number;
   paid_total: number;
   due_total: number;
+  /** Reference-only commitments. total = paid_total + due_total + others_total. */
+  others_total: number;
   items: CommitmentStatus[];
 }
 
@@ -224,6 +230,7 @@ export interface CommitmentInput {
   interest_amount: number;
   notes?: string;
   is_active?: boolean;
+  is_reference?: boolean;
   start_month?: string | null;
   end_month?: string | null;
   sort_order?: number;

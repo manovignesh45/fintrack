@@ -25,6 +25,8 @@ export default function CommitmentForm({ initial, onSubmit, submitLabel }: Props
   const [interestAmount, setInterestAmount] = useState((initial?.interest_amount || 0).toString());
   const [notes, setNotes] = useState(initial?.notes || '');
   const [isActive, setIsActive] = useState(initial?.is_active ?? true);
+  const [referenceOnly, setReferenceOnly] = useState(initial?.is_reference ?? false);
+  const isReference = nature === 'EXPENSE' && referenceOnly;
 
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -104,6 +106,7 @@ export default function CommitmentForm({ initial, onSubmit, submitLabel }: Props
         interest_amount: nature === 'EMI_PAYMENT' ? parseFloat(interestAmount) || 0 : 0,
         notes: notes.trim() || undefined,
         is_active: isActive,
+        is_reference: isReference,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save commitment');
@@ -163,13 +166,32 @@ export default function CommitmentForm({ initial, onSubmit, submitLabel }: Props
         />
       </View>
 
+      {/* Reference-only toggle (an EMI always has a due date) */}
+      {nature === 'EXPENSE' && (
+        <View className="flex-row items-center justify-between p-3 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 mb-4">
+          <View className="flex-1 mr-3">
+            <Text className="text-sm font-medium text-gray-800 dark:text-gray-100">For reference only</Text>
+            <Text className="text-xs text-gray-500 dark:text-gray-400">
+              No due date or reminders, just counted in the total
+            </Text>
+          </View>
+          <Switch
+            value={referenceOnly}
+            onValueChange={setReferenceOnly}
+            accessibilityLabel="For reference only"
+          />
+        </View>
+      )}
+
       {/* Due Day */}
-      <SelectField
-        label="Due Day of Month *"
-        selectedValue={dueDay}
-        onValueChange={setDueDay}
-        items={dueDayItems}
-      />
+      {!isReference && (
+        <SelectField
+          label="Due Day of Month *"
+          selectedValue={dueDay}
+          onValueChange={setDueDay}
+          items={dueDayItems}
+        />
+      )}
 
       {/* Loan Account (for EMI) */}
       {nature === 'EMI_PAYMENT' && (
@@ -284,7 +306,11 @@ export default function CommitmentForm({ initial, onSubmit, submitLabel }: Props
         <View>
           <Text className="text-sm font-medium text-gray-800 dark:text-gray-100">Active Commitment</Text>
           <Text className="text-xs text-gray-500 dark:text-gray-400">
-            {isActive ? 'Tracks monthly payment status' : 'Temporarily paused'}
+            {!isActive
+              ? 'Temporarily paused'
+              : isReference
+                ? 'Counted in the monthly total'
+                : 'Tracks monthly payment status'}
           </Text>
         </View>
         <Switch value={isActive} onValueChange={setIsActive} />

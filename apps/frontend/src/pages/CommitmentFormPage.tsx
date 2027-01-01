@@ -24,6 +24,7 @@ interface FormState {
   interest_amount: string;
   notes: string;
   is_active: boolean;
+  is_reference: boolean;
 }
 
 const emptyForm = (): FormState => ({
@@ -38,6 +39,7 @@ const emptyForm = (): FormState => ({
   interest_amount: '0',
   notes: '',
   is_active: true,
+  is_reference: false,
 });
 
 const toForm = (c: Commitment): FormState => ({
@@ -52,6 +54,7 @@ const toForm = (c: Commitment): FormState => ({
   interest_amount: (c.interest_amount ?? 0).toString(),
   notes: c.notes ?? '',
   is_active: c.is_active,
+  is_reference: c.is_reference ?? false,
 });
 
 export default function CommitmentFormPage() {
@@ -103,6 +106,7 @@ export default function CommitmentFormPage() {
   );
 
   const isEmi = form.nature === 'EMI_PAYMENT';
+  const isReference = !isEmi && form.is_reference;
   const selectedLoan = accounts.find((a) => a.id.toString() === form.target_account_id);
   const suggestedInterest =
     selectedLoan && selectedLoan.interest_rate > 0
@@ -274,6 +278,7 @@ export default function CommitmentFormPage() {
         interest_amount: isEmi ? iAmt : 0,
         notes: form.notes.trim(),
         is_active: form.is_active,
+        is_reference: isReference,
       };
 
       if (isEdit) {
@@ -442,21 +447,53 @@ export default function CommitmentFormPage() {
           </div>
         )}
 
-        <div>
-          <label className={labelClass}>Due Day of Month *</label>
-          <input
-            type="number"
-            min="1"
-            max="31"
-            value={form.due_day}
-            onChange={(e) => set('due_day', e.target.value)}
-            required
-            className={inputClass}
-          />
-          <p className="text-[10px] text-gray-400 mt-0.5">
-            A day past the end of a short month falls back to that month's last day.
-          </p>
-        </div>
+        {!isEmi && (
+          <div className="flex items-center justify-between gap-3 p-3 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700">
+            <div>
+              <p id="reference-label" className="text-sm font-medium text-gray-800 dark:text-gray-100">
+                For reference only
+              </p>
+              <p id="reference-hint" className="text-xs text-gray-500 dark:text-gray-400">
+                No due date or reminders, just counted in the total
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={form.is_reference}
+              aria-labelledby="reference-label"
+              aria-describedby="reference-hint"
+              onClick={() => set('is_reference', !form.is_reference)}
+              className={`relative w-11 h-6 rounded-full shrink-0 transition-colors ${
+                form.is_reference ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                  form.is_reference ? 'translate-x-5' : ''
+                }`}
+              />
+            </button>
+          </div>
+        )}
+
+        {!isReference && (
+          <div>
+            <label className={labelClass}>Due Day of Month *</label>
+            <input
+              type="number"
+              min="1"
+              max="31"
+              value={form.due_day}
+              onChange={(e) => set('due_day', e.target.value)}
+              required
+              className={inputClass}
+            />
+            <p className="text-[10px] text-gray-400 mt-0.5">
+              A day past the end of a short month falls back to that month's last day.
+            </p>
+          </div>
+        )}
 
         {!isEmi && (
           <div className="grid grid-cols-2 gap-2">
