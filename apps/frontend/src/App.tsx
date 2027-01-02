@@ -26,7 +26,6 @@ import { LedgerProvider, useLedgers } from './context/LedgerContext';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
 import SuperAdminShell from './components/SuperAdminShell';
 import { useMediaQuery } from './hooks/useMediaQuery';
-import { useHasCommitments } from './hooks/useHasCommitments';
 
 export interface NavItemConfig {
   to: string;
@@ -36,21 +35,11 @@ export interface NavItemConfig {
 }
 
 function MorePage() {
-  const hasCommitments = useHasCommitments();
-
   return (
     <div className="space-y-3">
       <h2 className="text-lg font-semibold text-gray-800 dark:text-white">More</h2>
-      {!hasCommitments && (
-        <NavLink to="/commitments" className="block p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 dark:text-gray-200">
-          📆 Monthly Commitments
-        </NavLink>
-      )}
       <NavLink to="/assistant" className="block p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 dark:text-gray-200">
-        ✨ Assistant
-      </NavLink>
-      <NavLink to="/quick-notes" className="block p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 dark:text-gray-200">
-        ⚡ Quick Notes
+        🤖 Assistant
       </NavLink>
       <NavLink to="/categories" className="block p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 dark:text-gray-200">
         📁 Categories & Sub-categories
@@ -62,7 +51,7 @@ function MorePage() {
         ✅ Tally / Reconciliation
       </NavLink>
       <NavLink to="/templates" className="block p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 dark:text-gray-200">
-        📋 Transaction Templates
+        📝 Transaction Templates
       </NavLink>
       <NavLink to="/import" className="block p-4 bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 dark:text-gray-200">
         📥 Import CSV
@@ -71,28 +60,26 @@ function MorePage() {
   );
 }
 
-const baseNavItems: NavItemConfig[] = [
+// The main tabs: the bottom bar on small screens, the top of the sidebar on
+// desktop. Five of them, so Quick Notes sits in the centre of the bar.
+const navItems: NavItemConfig[] = [
   { to: '/', label: 'Transactions', icon: '📋', component: TransactionsPage },
-  { to: '/templates', label: 'Templates', icon: '📝', component: TemplatesPage },
+  { to: '/commitments', label: 'Commitments', icon: '📆', component: CommitmentsPage },
+  { to: '/quick-notes', label: 'Quick Notes', icon: '⚡', component: QuickNotesPage },
   { to: '/accounts', label: 'Loans', icon: '🏦', component: AccountsPage },
   { to: '/summary', label: 'Summary', icon: '📊', component: SummaryPage },
-  { to: '/more', label: 'More', icon: '⋯', component: MorePage },
 ];
 
-const commitmentNavItem: NavItemConfig = {
-  to: '/commitments',
-  label: 'Commitments',
-  icon: '📆',
-  component: CommitmentsPage,
-};
+// Tabs that swipe into each other. Quick Notes is left out: swipe tabs are
+// mounted off screen ahead of time, where its auto-focused input would open the
+// keyboard and drag the whole strip sideways.
+const swipeTabs = navItems.filter((item) => item.to !== '/quick-notes');
 
 // Surfaced only in the desktop sidebar, which has room to show everything
-// the mobile "More" page keeps tucked away. Excludes Templates since that's
-// already a primary nav item.
+// small screens keep on the "More" page, opened from the profile menu.
 const moreNavItems = [
-  { to: '/assistant', label: 'Assistant', icon: '✨' },
-  { to: '/quick-notes', label: 'Quick Notes', icon: '⚡' },
-  { to: '/commitments', label: 'Monthly Commitments', icon: '📆' },
+  { to: '/assistant', label: 'Assistant', icon: '🤖' },
+  { to: '/templates', label: 'Templates', icon: '📝' },
   { to: '/categories', label: 'Categories & Sub-categories', icon: '📁' },
   { to: '/payment-methods', label: 'Payment Methods', icon: '💳' },
   { to: '/tally', label: 'Tally / Reconciliation', icon: '✅' },
@@ -161,29 +148,7 @@ function AppShell() {
   const location = useLocation();
   const isDesktop = useMediaQuery('(min-width: 1024px)');
 
-  const hasCommitments = useHasCommitments();
-
-  const currentNavItems = useMemo<NavItemConfig[]>(() => {
-    if (!hasCommitments) return baseNavItems;
-    return [
-      baseNavItems[0], // Transactions
-      baseNavItems[1], // Templates
-      commitmentNavItem, // Commitments
-      baseNavItems[2], // Loans
-      baseNavItems[3], // Summary
-      baseNavItems[4], // More
-    ];
-  }, [hasCommitments]);
-
-  const currentMoreNavItems = useMemo(() => {
-    if (hasCommitments) {
-      return moreNavItems.filter((i) => i.to !== '/commitments');
-    }
-    return moreNavItems;
-  }, [hasCommitments]);
-
-  const navPaths = useMemo(() => currentNavItems.map((item) => item.to), [currentNavItems]);
-  const isTabRoute = navPaths.includes(location.pathname);
+  const isTabRoute = swipeTabs.some((item) => item.to === location.pathname);
 
   // Close dropdown when clicking outside
   useEffect(() => {
@@ -212,7 +177,7 @@ function AppShell() {
             <h2 className="text-lg font-bold text-gray-800 dark:text-white leading-none">FinTrack</h2>
           </div>
           <nav className="flex-1 overflow-y-auto p-3 space-y-1">
-            {currentNavItems.filter((item) => item.to !== '/more').map((item) => (
+            {navItems.map((item) => (
               <NavLink key={item.to} to={item.to} end={item.to === '/'} className={sidebarLinkClass}>
                 <span className="text-lg leading-none">{item.icon}</span>
                 <span>{item.to === '/commitments' ? 'Monthly Commitments' : item.label}</span>
@@ -221,7 +186,7 @@ function AppShell() {
             <div className="pt-3 mt-3 border-t border-gray-100 dark:border-gray-700 text-xs font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider px-3 mb-1">
               More
             </div>
-            {currentMoreNavItems.map((item) => (
+            {moreNavItems.map((item) => (
               <NavLink key={item.to} to={item.to} className={sidebarLinkClass}>
                 <span className="text-lg leading-none">{item.icon}</span>
                 <span>{item.label}</span>
@@ -231,7 +196,7 @@ function AppShell() {
         </aside>
       )}
       <div className="flex-1 min-h-0 flex flex-col">
-      <header className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 py-3 shrink-0 z-10 flex justify-between items-center transition-colors">
+      <header className="bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 py-3 shrink-0 z-30 flex justify-between items-center transition-colors">
         <div className="flex items-center gap-2 relative" ref={ledgerDropdownRef}>
           <h1 className="text-lg font-bold text-gray-800 dark:text-white leading-none">FinTrack</h1>
           {isAuthenticated && activeLedger && (
@@ -305,6 +270,8 @@ function AppShell() {
             <div className="relative" ref={menuRef}>
               <button
                 onClick={() => setShowUserMenu((v) => !v)}
+                aria-label="Profile menu"
+                aria-expanded={showUserMenu}
                 className="w-8 h-8 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-1"
               >
                 {initials}
@@ -324,6 +291,14 @@ function AppShell() {
                         <span>Theme</span>
                         <span className="text-gray-400">›</span>
                       </button>
+                      <NavLink
+                        to="/more"
+                        onClick={() => setShowUserMenu(false)}
+                        className="lg:hidden w-full px-3 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors flex justify-between items-center"
+                      >
+                        <span>More</span>
+                        <span className="text-gray-400">›</span>
+                      </NavLink>
                       <button
                         onClick={() => { setShowUserMenu(false); setMenuView('main'); logout(); }}
                         className="w-full text-left px-3 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors border-t border-gray-100 dark:border-gray-700"
@@ -362,7 +337,7 @@ function AppShell() {
 
       <div className="flex-1 min-h-0 relative">
         {isAuthenticated && isTabRoute && !isDesktop ? (
-          <SwipeableTabs tabs={currentNavItems} />
+          <SwipeableTabs tabs={swipeTabs} />
         ) : (
           <div className="h-full overflow-y-auto">
             <div className="max-w-lg lg:max-w-3xl mx-auto px-4 py-4">
@@ -397,20 +372,20 @@ function AppShell() {
 
       {isAuthenticated && (
         <nav className="lg:hidden shrink-0 bg-white dark:bg-gray-800 border-t border-gray-200 dark:border-gray-700 z-10 transition-colors">
-          <div className="max-w-lg mx-auto flex justify-around">
-            {currentNavItems.map((item) => (
+          <div className="max-w-lg mx-auto flex">
+            {navItems.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
                 end={item.to === '/'}
                 className={({ isActive }) =>
-                  `flex flex-col items-center py-1.5 px-1 sm:px-2 text-[10px] sm:text-xs font-medium transition-colors ${
+                  `flex-1 min-w-0 flex flex-col items-center py-1.5 px-0.5 sm:px-2 text-[10px] sm:text-xs font-medium transition-colors ${
                     isActive ? 'text-blue-600 dark:text-blue-400' : 'text-gray-500 dark:text-gray-400'
                   }`
                 }
               >
                 <span className="text-lg leading-tight">{item.icon}</span>
-                <span className="truncate max-w-[64px]">{item.label}</span>
+                <span className="truncate max-w-full">{item.label}</span>
               </NavLink>
             ))}
           </div>

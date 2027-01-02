@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   parseQuickNoteLine,
   parseQuickNotes,
@@ -120,11 +120,7 @@ export default function QuickNotesPage() {
   return (
     <div className="space-y-4">
       <div className="flex justify-between items-center">
-        <div className="flex items-center gap-1.5">
-          <Link to="/" className="text-lg font-semibold text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300">Transactions</Link>
-          <span className="text-lg font-semibold text-gray-400 dark:text-gray-500">›</span>
-          <h2 className="text-lg font-semibold text-gray-800 dark:text-gray-200">Quick Notes</h2>
-        </div>
+        <h2 className="text-lg font-semibold text-gray-800 dark:text-gray-200">Quick Notes</h2>
         <button
           type="button"
           onClick={() => setPasteText(pasteText === null ? '' : null)}

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
   CommitmentRow,
@@ -126,14 +126,7 @@ export default function CommitmentsPage() {
 
   return (
     <div className="space-y-4">
-      {/* Header breadcrumb */}
-      <div className="flex items-center gap-1.5">
-        <Link to="/more" className="text-lg font-semibold text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-300">
-          More
-        </Link>
-        <span className="text-lg font-semibold text-gray-400 dark:text-gray-500">›</span>
-        <h2 className="text-lg font-semibold text-gray-800 dark:text-gray-200">Monthly Commitments</h2>
-      </div>
+      <h2 className="text-lg font-semibold text-gray-800 dark:text-gray-200">Monthly Commitments</h2>
 
       {/* Tappable Month Stepper & Grid Opener */}
       <div className="flex items-center justify-between bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 px-3 py-2 shadow-xs">

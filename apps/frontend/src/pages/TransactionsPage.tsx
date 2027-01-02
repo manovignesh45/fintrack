@@ -657,14 +657,14 @@ export default function TransactionsPage() {
         </div>
       )}
 
-      {/* Quick note: jot "name amount" now, classify later. Sits above the main button. */}
+      {/* Assistant: ask about the numbers or describe a spend. Sits above the main button. */}
       <button
-        onClick={() => navigate('/quick-notes')}
+        onClick={() => navigate('/assistant')}
         className="absolute bottom-[5.5rem] right-7 w-12 h-12 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-full shadow-lg flex items-center justify-center text-xl hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors z-20"
-        aria-label="Quick note"
-        title="Quick note"
+        aria-label="Assistant"
+        title="Assistant"
       >
-        ⚡
+        🤖
       </button>
 
       {/* Floating Action Button */}
